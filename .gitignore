@@ -1,7 +1,13 @@
+# build outputs
 build/
+dist/
 *.obj
 *.exp
-*.lib
 *.pdb
 *.ilk
 *.asi
+# a vendored SDK import lib is kept; compiled ones that leak out of build/ are ignored
+/third_party/**/*.lib
+!/third_party/vicehook/*.lib
+# logs
+*.log

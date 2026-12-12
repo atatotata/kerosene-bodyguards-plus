@@ -1,12 +1,41 @@
 # Bodyguards+
 
-A standalone bodyguard squad addon for **stock Kerosene v0.11.0-alpha**. It is a Kerosene addon (ABI 1.1, no
-World API) and it does not patch or hook core Kerosene, so it keeps working across new alphas as long as the addon
-API does.
+Bodyguards+ is a standalone bodyguard squad addon for **stock Kerosene v0.11.0-alpha**. It hires, tasks and persists
+its own guards, and it is a Kerosene addon (addon ABI 1.1, no World API). It does not patch or hook core Kerosene, so
+it keeps working across new alphas as long as the addon API does.
 
-`BodyguardsPlus.asi` is a **self-contained squad manager**: it hires, tasks and persists its own guards. An addon
-cannot reach into core Kerosene's Bodyguards feature, so **use either this addon or the core Bodyguards page, not
-both at once**. Two squads with two sets of orders will fight over the same followers.
+> **Untested pre-release.** This is v0.1.0 and has not been tested in game yet. It may crash, misbehave, or fail to
+> spawn guards. Back up your Kerosene and save setup first, keep `mods\ViceHook.log` open, and expect to use the
+> Diagnostics kill switch. Treat it as a preview, not a finished feature.
+
+## Requirements
+
+- **Kerosene 0.11.0-alpha or newer** (addon ABI **1.1**; the addon checks it and refuses to load on an older ABI).
+- **ViceHook**, the script hook Kerosene runs on. It comes with Kerosene; you do not install it separately to use the
+  addon.
+- The game build this is made against: **GTA VI Xbox Series 1.0.2.1**, PE timestamp **1794606036**. Some combat data
+  (weapon/ability/movement ids) is hardcoded for this build; on another build the addon degrades gracefully rather
+  than guessing. Running it under VIctory, offline, story mode.
+
+## Install
+
+1. Make sure stock Kerosene 0.11.0-alpha (or newer) is installed and working.
+2. Unzip `kerosene-bodyguards-plus-v0.1.0.zip` **into the game folder**, so that the files land as:
+   - `mods\BodyguardsPlus.asi`
+   - (the addon writes its own data under `mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\`)
+3. Start the game. The addon's data folder (`settings.ini`, `state.ini`) is created on first run.
+
+The zip has no data files to copy beyond the `.asi`; settings and saved guards are generated at runtime.
+
+## Uninstall
+
+Delete `mods\BodyguardsPlus.asi`. Optionally delete
+`mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\` to reset its settings and saved squad.
+
+## Where the menu is
+
+**Kerosene menu → Addons → Bodyguards+.** The root page puts the quick actions first (spawn, size, weapons, attack
+aimed, follow, hold, bring, dismiss) and links to the detail pages after them.
 
 ## Features
 
@@ -16,39 +45,46 @@ both at once**. Two squads with two sets of orders will fight over the same foll
 - **Orders** - attack the aimed ped, follow me, hold position, bring guards to me, dismiss all.
 - **Behaviour** - defend you, back up your shots, ride with you (takes free seats, exits with you), keep up after
   teleports, and a formation spacing scale (Tight / Normal / Loose / Wide).
-- **Targets & Pursuit** - automatic hostile classification, auto-attack of hostiles, pursuit of hostiles and of
-  gang peds whose relationship group hates you, with an escalating per-episode cooldown (30 s / 90 s / 300 s, gang
+- **Targets & Pursuit** - automatic hostile classification, auto-attack of hostiles, pursuit of hostiles and of gang
+  peds whose relationship group hates you, with an escalating per-episode cooldown (30 s / 90 s / 300 s, gang
   episodes capped at 90 s) and decay back to 30 s after a quiet minute. Point Guards caps simultaneous chasers;
   Pursuit Radius caps start/continue distance. Next-candidate selection skips cooling targets.
 - **When You Go Inside (experimental)** - guards wait at the entrance or patrol a four-point loop while you are
-  inside, with hysteresis on interior detection and a teleport guard.
+  inside, with hysteresis on interior detection and a teleport guard. Default **off**.
 - **Climb & Vault (experimental)** - a stuck guard probes one aligned chest-height line of sight (250 ms throttle)
   and either climbs/vaults or runs straight, with drop and water gates, a give-up timer, and a global off switch.
+  Default **off**.
 - **Weapons** - `armNow` with collection give, a per-ped `HAS_PED_GOT_WEAPON` verification pass, a melee close-range
   fix (combat ability 2, range 0), and a 5 s watchdog that only re-arms when the ped holds nothing, so it cannot
   thrash.
 - **Your Guards** - live health and distance for every slot.
 - **Diagnostics** - state dump, arm, rearm (allows item gives), native kill switch, and a native-fault reset.
 
-Root page puts the quick actions first (spawn, size, weapons, attack aimed, follow, hold, bring, dismiss) and links
-to the detail pages after them, matching the current in-core menu layout.
+## Differences from the built-in Kerosene Bodyguards
 
-## Differences from core Bodyguards
-
+- **This is a separate squad manager, not the built-in feature.** An addon cannot reach into core Kerosene's
+  Bodyguards page, so this addon hires and commands its own followers. Two squads with two sets of orders will fight
+  over the same followers - **use one or the other, not both at once**.
 - Core Kerosene's Ped ESP is a visuals feature; an addon cannot read it. This addon classifies hostiles itself with
   native relationship and combat checks (`IS_PED_IN_COMBAT` against you or a guard, relationship to your group,
   `IS_PED_SHOOTING`, damage attribution). Gang targets are peds whose relationship group has the `Hate` relationship
   toward you. Expect slightly different target sets than core's ESP-based version.
 - Core uses a build-specific combat data table for abilities/movement/ranges/combat flags. The addon cannot read it,
-  so it hardcodes the numeric ids for game build **1794606036** (Xbox Series 1.0.2.1) and degrades gracefully if the
+  so it **hardcodes the numeric ids for game build 1794606036** (Xbox Series 1.0.2.1) and degrades gracefully if the
   natives reject them.
 - Core's model list and `state.ini` format are core-internal. The addon has its own `settings.ini` and `state.ini`
-  in `mods\Kerosene\addons\io.github.otattemita.bodyguardsplus\`.
+  in `mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\`.
 - No lab commands. They are core-only; the Diagnostics page replaces them with actions.
 - Spawning uses ViceHook's `spawnPed` inside a Kerosene `post_job`, not core's `vspawn`. Core's item give is
   likewise unavailable; melee items are a best-effort item give, see Limits.
 
-## Limits
+## Coexistence with the built-in Bodyguards
+
+Turn the built-in Kerosene **Bodyguards** feature off (or just do not use it) before using this addon. Both manage
+the same followers; running both at once leads to two factions of orders and unpredictable guards. The addon does not
+hook or modify core Kerosene, so disabling it leaves core untouched.
+
+## Known limits
 
 - **Melee** - there is no simple give-weapon native in this SDK. The addon attempts the async item give (the same
   one core uses) and then sets the current weapon. If the item give is refused by the game, the guard still gets the
@@ -56,34 +92,48 @@ to the detail pages after them, matching the current in-core menu layout.
   Diagnostics dump shows health but not the loadout.
 - **Climb & Vault is experimental and default off.** The shape-test and climb natives are guarded and checked, but
   the exact task behaviour on ledges is unverified. Keep the kill switch within reach.
-- **When You Go Inside is experimental and default off.**
-- **Pursuit** requires at least one weapon check to pass; guards without a usable weapon arm first and skip the
-  chase for that tick.
+- **When You Go Inside (station) is experimental and default off.**
+- **Pursuit** requires at least one weapon check to pass; guards without a usable weapon arm first and skip the chase
+  for that tick.
 - Twelve hostiles are added per scan at most, with a foe list cap of 24.
-- Only one guard set at a time: core Bodyguards or this addon.
+- Only one guard set at a time: the built-in Bodyguards or this addon.
+- Hardcoded combat ids are only valid for game build 1794606036; other builds fall back to unarmed/simple behaviour
+  for the affected settings.
 
-## Files
+## Troubleshooting
 
-```
-build.bat                   build script (MapContrib pattern)
-src/bodyguardsplus.cpp      the addon
-```
+- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.0 ready (Kerosene <ver>, ABI 1.1, game
+  <build>)`. If that line is missing, the addon did not load: check the ABI, that Kerosene is 0.11.0-alpha or newer,
+  and that the `.asi` is directly in `mods\`.
+- If the game crashes or a native faults, the addon's per-call SEH guard counts the fault and the Diagnostics
+  **Status** row shows it. Use **Diagnostics → Native Kill Switch** to stop all native calls from this addon without
+  unloading it; the log then shows `kill switch on: no more natives`. Turn it back off to resume.
+- `Diagnostics → State dump` writes a guard/foe/state summary to the log for bug reports.
 
-Build with `build.bat`. It defaults to `KEROSENE_INCLUDE=C:\TMP\opencode\kerosene-pr-mapesp\include` (ABI 1.1) and
-`VICEHOOK_SDK=C:\TMP\opencode\kerosene-0110\sdk\vicehook`; override both with environment variables. The output is
-`build\BodyguardsPlus.asi` (`/W4`, `/O2`, static CRT).
+## Building from source
 
-## Settings
+You need Visual Studio with the C++ desktop workload (x64 tools) and the Windows SDK.
 
-`settings.ini` (addon data dir) stores hire defaults and every toggle. `state.ini` stores the guard handles
-(`ahex:bhex` list) plus the owning process id, so a plugin reload reclaims the existing squad and a new game run
-ignores stale handles. New options (ESP assault, pursuits, station, climb) default off.
+- `build.bat` builds `build\BodyguardsPlus.asi` with `/W4 /O2 /MT` (static CRT).
+- It uses the **vendored** addon header at `include\kerosene_addon.h` and the **vendored** ViceHook SDK at
+  `third_party\vicehook\`, both copied from stock Kerosene 0.11.0. No external paths are needed.
+- Override with environment variables if you keep your own copies: `KEROSENE_INCLUDE` (a folder containing
+  `kerosene_addon.h`) and `VICEHOOK_SDK` (a folder containing `inc\natives.h` and `ViceHook.def` or `ViceHook.lib`).
+- `package.ps1` runs `build.bat`, assembles `dist\kerosene-bodyguards-plus-v0.1.0.zip`, prints its SHA-256 and writes
+  `dist\kerosene-bodyguards-plus-v0.1.0.zip.sha256`.
 
-## Known runtime assumptions (untested)
+The build can run on a clean machine because the SDK headers are vendored. It still needs a real Visual Studio C++
+toolchain; the GitHub-hosted `windows-latest` runner has one, but no CI workflow is shipped with this pre-release.
 
-- ViceHook `spawnPed` is callable from a Kerosene `post_job` worker and returns a valid ped; the addon re-shows it
-  because async game creation can leave it invisible.
-- The combat native ids for build 1794606036 are accepted by the ped combat natives.
-- `GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD` returns a usable ground height for interior/roof rejection.
-- Relationship value `5` means `Hate` for the gang classification.
-- The shape test returns status 2 with a valid hit flag on this build.
+## Credits and licence
+
+- **Bodyguards+** - MIT, Copyright (c) 2026 atatotata. See `LICENSE`.
+- **Kerosene** - the addon is ported from Kerosene, MIT, Copyright (c) 2026 ACDevkit and the Kerosene contributors
+  (https://github.com/ACDevkit/Kerosene, https://kerosene.gg). The addon header `include\kerosene_addon.h` is
+  vendored from stock Kerosene 0.11.0.
+- **ViceHook** - MIT (own code), Copyright (c) 2026 Ethan Aldrich
+  (https://github.com/0x000NULL/vicehook); the generated `natives.h` and native database are under CC BY 4.0.
+- **GTA VI NativeDB** - from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0.
+
+Full third-party notices are in `THIRD-PARTY.md`. GTA VI is a trademark of Take-Two Interactive; this project is not
+affiliated with Rockstar Games, Take-Two, ViceHook, ScriptHook VI, or the Kerosene authors.

@@ -1,0 +1,29 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.1.0] - 2026-12-12
+
+### Added
+
+- First public pre-release of Bodyguards+, a standalone bodyguard squad addon
+  for stock Kerosene 0.11.0-alpha (addon ABI 1.1).
+- Hire eight guard types with four gun loadouts plus Melee and Own Weapons,
+  four toughness levels, squad size 1-7; spawn a squad, spawn one, or recruit
+  the aimed ped.
+- Orders: attack aimed ped, follow, hold position, bring guards, dismiss.
+- Behaviour: defend you, back up your shots, ride with you, keep up after
+  teleports, formation spacing scale.
+- Hostile classification, auto-attack, and pursuit with an escalating
+  per-episode cooldown, plus gang-target pursuit.
+- Experimental, default-off "When You Go Inside" (station) and "Climb & Vault".
+- Weapons arming with a per-ped verification pass and a non-thrashing watchdog.
+- Live guard health/distance and a Diagnostics page (state dump, arm, rearm,
+  native kill switch, fault reset).
+
+### Notes
+
+- Untested pre-release: not yet verified in game.
+- Separate squad manager from Kerosene's built-in Bodyguards; use one at a time.
+- Combat data ids are hardcoded for game build 1794606036 (Xbox Series 1.0.2.1).

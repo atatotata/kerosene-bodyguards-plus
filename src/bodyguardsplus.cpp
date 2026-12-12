@@ -9,7 +9,7 @@
 // guard in `gd` plus the addon-level kill switch (Diagnostics page).
 //
 // Settings live in settings.ini, guard handles to reclaim after a plugin reload in state.ini, both in the addon
-// data folder Kerosene hands us (mods\Kerosene\addons\io.github.otattemita.bodyguardsplus\).
+// data folder Kerosene hands us (mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\).
 #define NOMINMAX
 #include "kerosene_addon.h"
 
@@ -2594,7 +2594,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     out->abi_major = KEROSENE_ADDON_ABI_MAJOR;
     out->abi_minor = KEROSENE_ADDON_ABI_MINOR;
     out->flags = 0;
-    snprintf(out->id, sizeof out->id, "io.github.otattemita.bodyguardsplus");
+    snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
     snprintf(out->version, sizeof out->version, "0.1.0");
     return KEROSENE_OK;

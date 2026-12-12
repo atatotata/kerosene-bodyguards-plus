@@ -1,12 +1,13 @@
 @echo off
 rem Builds BodyguardsPlus.asi, a standalone bodyguard addon for stock Kerosene.
-rem Needs Kerosene's addon header (ABI 1.1) and the ViceHook SDK. Override with
-rem KEROSENE_INCLUDE and VICEHOOK_SDK if your trees live somewhere else.
+rem Uses the vendored Kerosene addon header (include\) and ViceHook SDK
+rem (third_party\vicehook\). Override with KEROSENE_INCLUDE and VICEHOOK_SDK if
+rem your SDK trees live somewhere else.
 setlocal
 cd /d "%~dp0"
 echo %CMDCMDLINE% | findstr /I /C:"/c " >nul && set "PAUSE_AT_END=1"
-if "%KEROSENE_INCLUDE%"=="" set "KEROSENE_INCLUDE=C:\TMP\opencode\kerosene-pr-mapesp\include"
-if "%VICEHOOK_SDK%"=="" set "VICEHOOK_SDK=C:\TMP\opencode\kerosene-0110\sdk\vicehook"
+if "%KEROSENE_INCLUDE%"=="" set "KEROSENE_INCLUDE=%~dp0include"
+if "%VICEHOOK_SDK%"=="" set "VICEHOOK_SDK=%~dp0third_party\vicehook"
 where cl >nul 2>&1 && goto have_cl
 set "VCVARS="
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
