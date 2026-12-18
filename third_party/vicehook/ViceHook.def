@@ -1,9 +1,11 @@
-; ViceHook exports (upstream 0.3.2, plus getPadState from the larp-support branch), for building Kerosene without a ViceHook build of your own.
-; build.bat turns this into ViceHook.lib with MSVC's lib.exe.
+; ViceHook exports, from sdk/inc/main.h of the ViceHook Kerosene ships (ACDevkit/vicehook, branch larp-support:
+; upstream 0x000NULL/vicehook 0.13.0 plus createTextureFromPixels / setTexturePixels), for building Kerosene
+; without a ViceHook build of your own. build.bat (lib.exe) and the Makefile (llvm-lib) turn this into ViceHook.lib.
 LIBRARY ViceHook.dll
 EXPORTS
     scriptRegister
     scriptUnregister
+    scriptRegisterAdditionalThread
     scriptWait
     nativeInit
     nativePush64
@@ -12,16 +14,95 @@ EXPORTS
     keyboardHandlerRegister
     keyboardHandlerUnregister
     blockGameInput
+    blockGameKey
+    keyToText
     getPadState
+    getPadKind
+    getMouseState
     drawRect
     drawText
+    getTextWidth
     createTexture
     drawImage
+    createTextureFromPixels
+    setTexturePixels
     showNotification
+    drawTextFont
+    drawPoly
+    drawLine
+    beginMask
+    endMask
+    drawImageAdd
+    preloadTextures
+    releaseTexture
     spawnObject
     spawnVehicle
     spawnPed
+    mapMarkerAdd
+    mapMarkerAddForEntity
+    mapMarkerMove
+    mapMarkerRemove
+    mapMarkerName
+    giveWeapon
+    getVehicleParts
+    addVehiclePart
+    removeVehiclePart
+    addStoryCash
+    flowRun
+    getFlowState
+    setFlowRunning
+    getFlowActiveNodes
+    eventSubscribe
+    eventUnsubscribe
+    eventEmit
+    menuPageAdd
+    menuItemAdd
+    menuItemSet
+    menuPageOpen
+    menuRegistryVersion
+    menuPageList
+    menuPageInfo
+    menuItemInfo
+    menuItemUse
+    menuTakeOpen
+    holdGameSaves
+    dropHeldSaves
+    autosaveRunning
+    nativeWatch
+    phoneAppAdd
+    phoneAppRemove
+    phoneAppShown
     getGameVersion
+    getGameBuildName
+    gameStoryKnown
+    getHookFeature
     getHookVersion
     logLine
     getGameBase
+    memRead
+    memWrite
+    hookInstall
+    hookRemove
+    patternFind
+    getGameImage
+    getNativeCount
+    getLayerName
+    getLogPath
+    getPatterns
+    pluginsReload
+    unloadHandlerRegister
+    getPluginCount
+    getPluginTime
+    getPluginInfo
+    getHookBuild
+    getHookKey
+    setHookKey
+    requestPluginReload
+    setPerfLog
+    gameInView
+    rpfModInstall
+    rpfModUninstall
+    rpfModList
+    rpfModJobState
+    rpfModJobOutput
+    rpfModInfo
