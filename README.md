@@ -1,7 +1,7 @@
 # Bodyguards+
 
-Bodyguards+ is a standalone bodyguard squad addon for **stock Kerosene v0.11.0-alpha**. It hires, tasks and persists
-its own guards, and it is a Kerosene addon (addon ABI 1.1, no World API). It does not patch or hook core Kerosene, so
+Bodyguards+ is a standalone bodyguard squad addon for **stock Kerosene v0.13.1-alpha**. It hires, tasks and persists
+its own guards, and it is a Kerosene addon (addon ABI 1.2, no World API). It does not patch or hook core Kerosene, so
 it keeps working across new alphas as long as the addon API does.
 
 > **Untested pre-release.** This is v0.1.0 and has not been tested in game yet. It may crash, misbehave, or fail to
@@ -10,7 +10,7 @@ it keeps working across new alphas as long as the addon API does.
 
 ## Requirements
 
-- **Kerosene 0.11.0-alpha or newer** (addon ABI **1.1**; the addon checks it and refuses to load on an older ABI).
+- **Kerosene 0.12.1-alpha or newer** (addon ABI **1.2**; the addon checks it and refuses to load on an older ABI).
 - **ViceHook**, the script hook Kerosene runs on. It comes with Kerosene; you do not install it separately to use the
   addon.
 - The game build this is made against: **GTA VI Xbox Series 1.0.2.1**, PE timestamp **1794606036**. Some combat data
@@ -19,7 +19,7 @@ it keeps working across new alphas as long as the addon API does.
 
 ## Install
 
-1. Make sure stock Kerosene 0.11.0-alpha (or newer) is installed and working.
+1. Make sure stock Kerosene 0.13.1-alpha (0.12.1-alpha or newer) is installed and working.
 2. Unzip `kerosene-bodyguards-plus-v0.1.0.zip` **into the game folder**, so that the files land as:
    - `mods\BodyguardsPlus.asi`
    - (the addon writes its own data under `mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\`)
@@ -102,8 +102,8 @@ hook or modify core Kerosene, so disabling it leaves core untouched.
 
 ## Troubleshooting
 
-- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.0 ready (Kerosene <ver>, ABI 1.1, game
-  <build>)`. If that line is missing, the addon did not load: check the ABI, that Kerosene is 0.11.0-alpha or newer,
+- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.0 ready (Kerosene <ver>, ABI 1.2, game
+  <build>)`. If that line is missing, the addon did not load: check the ABI, that Kerosene is 0.12.1-alpha or newer,
   and that the `.asi` is directly in `mods\`.
 - If the game crashes or a native faults, the addon's per-call SEH guard counts the fault and the Diagnostics
   **Status** row shows it. Use **Diagnostics → Native Kill Switch** to stop all native calls from this addon without
@@ -116,7 +116,7 @@ You need Visual Studio with the C++ desktop workload (x64 tools) and the Windows
 
 - `build.bat` builds `build\BodyguardsPlus.asi` with `/W4 /O2 /MT` (static CRT).
 - It uses the **vendored** addon header at `include\kerosene_addon.h` and the **vendored** ViceHook SDK at
-  `third_party\vicehook\`, both copied from stock Kerosene 0.11.0. No external paths are needed.
+  `third_party\vicehook\`, both copied from stock Kerosene 0.13.1. No external paths are needed.
 - Override with environment variables if you keep your own copies: `KEROSENE_INCLUDE` (a folder containing
   `kerosene_addon.h`) and `VICEHOOK_SDK` (a folder containing `inc\natives.h` and `ViceHook.def` or `ViceHook.lib`).
 - `package.ps1` runs `build.bat`, assembles `dist\kerosene-bodyguards-plus-v0.1.0.zip`, prints its SHA-256 and writes
@@ -130,7 +130,7 @@ toolchain; the GitHub-hosted `windows-latest` runner has one, but no CI workflow
 - **Bodyguards+** - MIT, Copyright (c) 2026 atatotata. See `LICENSE`.
 - **Kerosene** - the addon is ported from Kerosene, MIT, Copyright (c) 2026 ACDevkit and the Kerosene contributors
   (https://github.com/ACDevkit/Kerosene, https://kerosene.gg). The addon header `include\kerosene_addon.h` is
-  vendored from stock Kerosene 0.11.0.
+  vendored from stock Kerosene 0.13.1.
 - **ViceHook** - MIT (own code), Copyright (c) 2026 Ethan Aldrich
   (https://github.com/0x000NULL/vicehook); the generated `natives.h` and native database are under CC BY 4.0.
 - **GTA VI NativeDB** - from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0.

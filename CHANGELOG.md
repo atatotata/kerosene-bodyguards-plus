@@ -3,6 +3,18 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Rebased onto Kerosene v0.13.1-alpha: re-vendored `include/kerosene_addon.h`
+  (addon ABI 1.2) and the ViceHook SDK (`inc/main.h`, `inc/types.h`,
+  `ViceHook.def`, `LICENSE`, `NOTICE.md`; `inc/natives.h` and
+  `inc/nativecaller.h` unchanged). Requires Kerosene 0.12.1-alpha or newer.
+  No source behaviour change; upstream `src/builds` still targets game build
+  1794606036 and upstream `src/bodyguards.cpp` changes since 0.12.0 are
+  menu-text only.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added

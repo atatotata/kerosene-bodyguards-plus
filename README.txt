@@ -2,20 +2,20 @@
 Bodyguards+ v0.1.0 - UNTESTED PRE-RELEASE
 ===========================================
 
-A standalone bodyguard squad addon for stock Kerosene 0.11.0-alpha (addon ABI 1.1).
+A standalone bodyguard squad addon for stock Kerosene 0.13.1-alpha (addon ABI 1.2).
 
 WARNING: This pre-release has not been tested in game. Back up your setup,
 keep mods\ViceHook.log open, and expect to use the Diagnostics kill switch.
 
 Requirements
 ------------
-- Kerosene 0.11.0-alpha or newer.
+- Kerosene 0.12.1-alpha or newer (tested build target 0.13.1-alpha).
 - ViceHook (ships with Kerosene).
 - GTA VI Xbox Series build 1.0.2.1 (PE timestamp 1794606036) under VIctory, offline.
 
 Install
 -------
-1. Make sure Kerosene 0.11.0-alpha (or newer) is installed and working.
+1. Make sure Kerosene 0.13.1-alpha (0.12.1-alpha or newer) is installed and working.
 2. Unzip this archive into the game folder so that the file lands as:
        mods\BodyguardsPlus.asi
 3. Start the game. The addon creates its data folder on first run:

@@ -6,8 +6,8 @@ third-party material, which keeps its own terms.
 ## Kerosene (MIT)
 
 - `src/bodyguardsplus.cpp` is ported from Kerosene's bodyguard code.
-- `include/kerosene_addon.h` is vendored from stock Kerosene 0.11.0 (the addon
-  API header, version 1.1, by NaVAWU).
+- `include/kerosene_addon.h` is vendored from stock Kerosene 0.13.1 (the addon
+  API header, version 1.2, by NaVAWU; 1.2 spawning by Kyuhl).
 
 Copyright (c) 2026 ACDevkit and the Kerosene contributors
 (https://github.com/ACDevkit/Kerosene, https://kerosene.gg).
@@ -19,7 +19,7 @@ Licensed under the MIT License; the full text is included at the end of
 `third_party/vicehook/` contains the parts of the ViceHook SDK this addon needs
 to build against: `inc/main.h`, `inc/nativecaller.h`, `inc/natives.h`,
 `inc/types.h`, `ViceHook.def`, `LICENSE` and `NOTICE.md`, copied unchanged from
-the SDK shipped with Kerosene 0.11.0.
+the SDK shipped with Kerosene 0.13.1.
 
 - ViceHook's own code is MIT, Copyright (c) 2026 Ethan Aldrich
   (https://github.com/0x000NULL/vicehook). See `third_party/vicehook/LICENSE`.
