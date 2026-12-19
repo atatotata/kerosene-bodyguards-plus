@@ -3,6 +3,18 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.1] - 2026-12-19
+
+### Fixed
+
+- Fixed: guards are created through Kerosene's spawn path (ABI 1.2) instead of
+  ViceHook's spawnPed, which crashed the game under load. Spawning is paced one
+  guard per frame at most, with a per-guard log line so a crash log shows the
+  last step reached. Dismiss and banish now delete a Kerosene-spawned guard
+  through `delete_spawned` (falling back to the DELETE_PED native) so Kerosene's
+  spawn bookkeeping stays consistent. Builds without `spawn_ped` keep the old
+  ViceHook spawnPed path as a fallback.
+
 ## [Unreleased]
 
 ### Changed

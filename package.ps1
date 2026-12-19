@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
-$asset = 'kerosene-bodyguards-plus-v0.1.0.zip'
+$asset = 'kerosene-bodyguards-plus-v0.1.1.zip'
 $dist  = Join-Path $root 'dist'
 
 # 1. Build.

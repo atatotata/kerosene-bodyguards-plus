@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-#include "nativecaller.h"  // ViceHook SDK: vh::invoke, WAIT, spawnPed
+#include "nativecaller.h"  // ViceHook SDK: vh::invoke, WAIT, spawnPed (fallback only)
 
 namespace {
 
@@ -869,6 +869,7 @@ int aliveCount() {
 void saveSettings();
 void saveState();
 void armAllAsync(const char* why);
+bool deleteGuardPed(const Entity& ped);
 
 // ---------------------------------------------------------------------------------------------------------------
 // basic ped control
@@ -2022,7 +2023,7 @@ void think(double now) {
         Guard& g = g_guards[i];
         if (g.banished) {
             knote("%s kept turning on you: sent away", g.name.c_str());
-            if (alive(g.ped)) ncallv(N_DELETE_PED, "DELETE_PED", g.ped);
+            if (alive(g.ped)) deleteGuardPed(g.ped);
             g_guards.erase(g_guards.begin() + std::ptrdiff_t(i));
             saveState();
             continue;
@@ -2151,6 +2152,24 @@ void saveSettings() {
     ini.save(settingsPath());
 }
 
+// ABI 1.2 (Kyuhl PR #102): Kerosene's spawn_ped loads the model itself and releases it once created,
+// and it marks the new ped a mission entity so the game never despawns it. Kerosene tracks the ped in this
+// addon's spawned list: the list carries over an addon restart (reactivate), it is not cleared when the addon
+// stops, and delete_spawned only removes entities this addon's spawn calls made, from anywhere. So a guard may
+// be deleted natively here AND by delete_spawned later without error, and neither path is required: dismissing
+// natively keeps reclaimed guards (ViceHook-era spawns, restored from state.ini) working too. Kerosene's
+// World > Clear Area also removes Kerosene-spawned peds, which alive() then prunes from the squad.
+// Builds without spawn_ped fall back to ViceHook's spawnPed, kept only for the old path.
+bool deleteGuardPed(const Entity& ped) {
+    if (!g_api || !ped.valid()) return false;
+    if (KEROSENE_API_HAS(g_api, delete_spawned)) {
+        const uint64_t h[2] = {ped.a, ped.b};
+        if (g_api->delete_spawned(g_ctx, h) == KEROSENE_OK) return true;
+    }
+    if (alive(ped)) ncallv(N_DELETE_PED, "DELETE_PED", ped);
+    return !isPed(ped);
+}
+
 void spawnJob(void* user) {
     const int n = int(reinterpret_cast<intptr_t>(user));
     const Entity me = playerPed();
@@ -2164,6 +2183,7 @@ void spawnJob(void* user) {
     int variants = 0;
     for (int k = 0; k < 3; ++k)
         if (pr.models[k]) ++variants;
+    const bool viaKerosene = g_api && KEROSENE_API_HAS(g_api, spawn_ped);
     int made = 0;
     for (int i = 0; i < n && variants > 0; ++i) {
         if (int(g_guards.size()) >= kMax) break;
@@ -2171,31 +2191,49 @@ void spawnJob(void* user) {
         const char* name = pr.models[slot % variants];
         const uint64_t key = modelKey(name ? name : "");
         if (!key) continue;
-        ncallv(N_REQUEST_MODEL, "REQUEST_MODEL", key, 0);
-        bool loaded = false;
-        for (int w = 0; w < 6000; w += 50) {
-            if (ncall<bool>(N_MODEL_LOADED, "HAS_MODEL_LOADED", key)) {
-                loaded = true;
-                break;
-            }
-            WAIT(50);
-        }
-        if (!loaded) klog(1, "model %s didn't report loaded; creating anyway", name);
         const Vector3 pos = veh.valid() ? ncall<Vector3>(N_OFFSET, "GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS", veh,
                                                          v3(slot % 2 ? 3.f : -3.f, -1.f - float(slot), 0.f))
                                         : slotPos(me, slot);
         Ped ped{};
-        const bool ok = spawnPed(key, pos, heading(me), &ped);
-        ncallv(N_MODEL_UNNEEDED, "SET_MODEL_AS_NO_LONGER_NEEDED", key);
-        if (!ok || !ped.valid()) {
-            klog(1, "spawn failed for %s", name);
-            continue;
+        bool ok = false;
+        int32_t rc = KEROSENE_ERROR;
+        if (viaKerosene) {
+            // One guard per frame at most: spread a squad over several frames rather than a burst.
+            if (i > 0) WAIT(0);
+            klog(1, "spawn %d/%d: model %s requested via kerosene", i + 1, n, name);
+            uint64_t h[2] = {0, 0};
+            rc = g_api->spawn_ped(g_ctx, key, pos.x, pos.y, pos.z, heading(me), h);
+            ped.a = h[0];
+            ped.b = h[1];
+            ok = rc == KEROSENE_OK && ped.valid();
+            if (ok) klog(1, "spawn %d/%d: %s created %016llX:%016llX via kerosene", i + 1, n, name,
+                         (unsigned long long)ped.a, (unsigned long long)ped.b);
+            else klog(1, "spawn %d/%d: %s via kerosene failed rc=%d", i + 1, n, name, int(rc));
+        } else {
+            ncallv(N_REQUEST_MODEL, "REQUEST_MODEL", key, 0);
+            bool loaded = false;
+            for (int w = 0; w < 6000; w += 50) {
+                if (ncall<bool>(N_MODEL_LOADED, "HAS_MODEL_LOADED", key)) {
+                    loaded = true;
+                    break;
+                }
+                WAIT(50);
+            }
+            klog(1, "spawn %d/%d: model %s %s via vicehook", i + 1, n, name, loaded ? "loaded" : "didn't report loaded; creating anyway");
+            const bool madePed = spawnPed(key, pos, heading(me), &ped);
+            ncallv(N_MODEL_UNNEEDED, "SET_MODEL_AS_NO_LONGER_NEEDED", key);
+            ok = madePed && ped.valid();
+            if (ok) klog(1, "spawn %d/%d: %s created %016llX:%016llX via vicehook", i + 1, n, name,
+                         (unsigned long long)ped.a, (unsigned long long)ped.b);
+            else klog(1, "spawn %d/%d: %s via vicehook failed", i + 1, n, name);
+            if (i + 1 < n) WAIT(0);
         }
+        if (!ok) continue;
         ncallv(N_SET_VISIBLE, "SET_ENTITY_VISIBLE", ped, 1);
         const uint32_t side = ncall<uint32_t>(N_REL_GROUP, "GET_PED_RELATIONSHIP_GROUP_HASH", ped);
         const uint32_t home = ncall<uint32_t>(N_REL_DEFAULT, "GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH", ped);
         if (side == joaat("COP") || home == joaat("COP")) {
-            ncallv(N_DELETE_PED, "DELETE_PED", ped);
+            deleteGuardPed(ped);
             klog(1, "%s is a law model: refused", name);
             continue;
         }
@@ -2234,7 +2272,7 @@ void spawnSquad(int n) {
 void dismissAll() {
     if (g_stationed) exitStation("dismissed", g_now);
     for (Guard& g : g_guards)
-        if (alive(g.ped)) ncallv(N_DELETE_PED, "DELETE_PED", g.ped);
+        if (alive(g.ped)) deleteGuardPed(g.ped);
     g_guards.clear();
     g_foes.clear();
     g_memo.clear();
@@ -2596,7 +2634,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     out->flags = 0;
     snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
-    snprintf(out->version, sizeof out->version, "0.1.0");
+    snprintf(out->version, sizeof out->version, "0.1.1");
     return KEROSENE_OK;
 }
 
@@ -2613,7 +2651,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const Keros
     loadSettings();
     buildMenus();
     api->register_tick(g_ctx, onTick, nullptr);
-    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.0",
+    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.1",
          api->kerosene_version ? api->kerosene_version : "?", api->abi_major, api->abi_minor, api->game_build);
     return KEROSENE_OK;
 }
