@@ -1,5 +1,5 @@
 // Short install notes shipped inside the release zip.
-Bodyguards+ v0.1.1 - UNTESTED PRE-RELEASE
+Bodyguards+ v0.1.2 - UNTESTED PRE-RELEASE
 ===========================================
 
 A standalone bodyguard squad addon for stock Kerosene 0.13.1-alpha (addon ABI 1.2).
@@ -39,6 +39,6 @@ Notes
   default OFF.
 - Combat data ids are hardcoded for game build 1794606036.
 - Troubleshooting: see mods\ViceHook.log for the line
-  "Bodyguards+ 0.1.1 ready (...)".
+  "Bodyguards+ 0.1.2 ready (...)".
 
 Licence: MIT (see LICENSE). Third-party notices: see THIRD-PARTY.md.

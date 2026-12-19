@@ -4,7 +4,7 @@
 // self-contained squad manager with its own guards, its own native calls and its own settings; it does not touch
 // core Kerosene or the core Bodyguards feature. Use one or the other, not both at once.
 //
-// Everything that may wait (model requests, ped creation, item gives) runs in a post_job on Kerosene's worker
+// Everything that may wait (model requests, ped creation) runs in a post_job on Kerosene's worker
 // fiber. The tick only issues tasks and reads state, throttled to 4 Hz, and every native goes through the SEH
 // guard in `gd` plus the addon-level kill switch (Diagnostics page).
 //
@@ -201,7 +201,6 @@ enum : uint64_t {
     N_HELD_WEAPON = 0xA8FED2547BDA3A0Full,
     N_SET_WEAPON = 0xAB6883F352096D4Dull,
     N_GIVE_COLLECTION = 0x338DA2FB7665FB50ull,
-    N_GIVE_ITEM = 0xF6B90B9A3B4F8493ull,
     N_REGISTER_TARGET = 0x05CB045DD0DA2651ull,
     N_CUR_TARGET = 0x6BFF5F4A3299015Dull,
     N_FACING = 0xF5ABA55C28E9B624ull,
@@ -701,24 +700,13 @@ bool hasWeaponForFight(const Entity& p) {
     return false;
 }
 
-// The item-give native (VI_GIVE_ITEM_TO_PED_ASYNC) takes a 48-byte item block. Its type token is a game-internal
-// value an addon cannot build, so we pass 0: the give may still be queued, and HAS_PED_GOT_WEAPON is the truth.
-// This is the addon's only "maybe" and it is why melee is best-effort (see README).
-void giveItem(Entity p, uint32_t item) {
-    const uint64_t blockCount = 1ull | 0xFFFFFFFF00000000ull;  // count 1, ammo -1
-    const uint64_t blockAmmo = 0xE4DF46D5ull << 32;
-    ncall<uint64_t>(N_GIVE_ITEM, "GIVE_ITEM_ASYNC", p, 0ull, 0ull, uint64_t(item), blockCount, blockAmmo, 1ull, 0ull,
-                    0ull);
-}
-
-// Gives every missing melee item. Runs on the worker fiber (WAIT allowed), so the give can settle.
-void giveMeleeItems(Entity p) {
-    for (int i = 0; i < kMeleeCount; ++i)
-        if (!hasWeapon(p, kMelee[i].hash)) {
-            giveItem(p, kMelee[i].hash);
-            for (int f = 0; f < 4 && !hasWeapon(p, kMelee[i].hash); ++f) WAIT(0);
-        }
-}
+// No item gives: the per-item async give needs a complete 48-byte item block whose type token is a
+// game-internal value an addon cannot build, and an incomplete block crashed the game on its own thread
+// (12/19 diag run: the last log line was the give). Kerosene's World API ped_give_weapon wraps that give
+// safely, but it only accepts peds in the caller's World API list (world.peds / adopted); guards made by
+// spawn_ped live in the ABI 1.2 spawned list, and reclaimed guards are in neither, so it would return
+// KEROSENE_BAD_HANDLE for every guard. Armament is the weapon-collection give only, like core bodyguards;
+// melee is best-effort (a guard that already holds a melee weapon keeps it).
 
 int weaponSet() {
     if (g_weapon == kWeaponNone || g_weapon == kWeaponMelee) return g_weapon;
@@ -726,8 +714,8 @@ int weaponSet() {
     return g_weapon;
 }
 
-// allowItems: this call may wait for an item give (worker fiber only).
-void armNow(Entity p, bool allowItems) {
+// Collection gives only (see the note above). Never waits.
+void armNow(Entity p) {
     if (!alive(p)) return;
     const int set = weaponSet();
     if (set == kWeaponNone) {
@@ -741,7 +729,8 @@ void armNow(Entity p, bool allowItems) {
         return;
     }
     if (set == kWeaponMelee) {
-        if (allowItems) giveMeleeItems(p);
+        // Best-effort: no item gives. A guard that already holds a melee weapon keeps it; otherwise the
+        // melee combat style below is all it gets (fists).
         uint32_t pick = 0;
         if (hasWeapon(p, kMelee[0].hash)) pick = kMelee[0].hash;
         else if (hasWeapon(p, kMelee[1].hash)) pick = kMelee[1].hash;
@@ -754,12 +743,6 @@ void armNow(Entity p, bool allowItems) {
         return;
     }
     ncallv(N_GIVE_COLLECTION, "GIVE_WEAPON_COLLECTION", p, joaat(kSetCollections[set]), joaat("loadout"));
-    if (allowItems)
-        for (int i = 0; i < 3; ++i)
-            if (kSetWeapons[set][i] && !hasWeapon(p, kSetWeapons[set][i])) {
-                giveItem(p, kSetWeapons[set][i]);
-                for (int f = 0; f < 4 && !hasWeapon(p, kSetWeapons[set][i]); ++f) WAIT(0);
-            }
     if (gunsHeld(p, set) > 0) {
         setCurrentWeapon(p, kSetWeapons[set][0]);
         ncallv(N_COMBAT_ABILITY, "SET_PED_COMBAT_ABILITY", p, 2);
@@ -976,7 +959,7 @@ void applyHealth() {
         }
 }
 
-void enlist(Entity p, bool arm, bool allowItems) {
+void enlist(Entity p, bool arm) {
     ncallv(N_MISSION_ENTITY, "SET_ENTITY_AS_MISSION_ENTITY", p, 1, 1);
     makeOurs(p);
     const Entity me = playerPed();
@@ -989,7 +972,7 @@ void enlist(Entity p, bool arm, bool allowItems) {
     brace(p);
     clearTasks(p, true);
     applyClimb(p);
-    if (arm) armNow(p, allowItems);
+    if (arm) armNow(p);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1655,7 +1638,7 @@ void reclaim(Guard& g, const Entity& me, double now, const char* why) {
     g.pursue = Entity{};
     g.taskedAt = 0;
     g.regrouping = g.stepping = false;
-    armNow(g.ped, false);
+    armNow(g.ped);
     g.armAt = now;
     g.fightingYou = g.afterYou = 0;
     g.firingAtYou = false;
@@ -1678,7 +1661,7 @@ void regroup() {
             if (set != kWeaponNone) {
                 const int held = meleeFighter(g.ped) ? meleeHeld(g.ped) : gunsHeld(g.ped, set);
                 if (held == 0) {
-                    armNow(g.ped, false);
+                    armNow(g.ped);
                     g.armAt = g_now;
                 }
             }
@@ -2259,7 +2242,8 @@ void spawnJob(void* user) {
         Guard g;
         g.ped = ped;
         g.name = fmt("%s %d", pr.label, int(g_guards.size()) + 1);
-        enlist(ped, true, true);
+        enlist(ped, true);
+        klog(0, "spawn %d/%d: armed (collection)", i + 1, n);
         if (veh.valid() && g_ride) seat(g, veh);
         g_guards.push_back(g);
         ++made;
@@ -2304,7 +2288,7 @@ void armJob(void*) {
     for (const Guard& g : g_guards)
         if (alive(g.ped)) handles.push_back(g.ped);
     for (const Entity& e : handles)
-        if (isPed(e) && alive(e)) armNow(e, true);
+        if (isPed(e) && alive(e)) armNow(e);
 }
 
 void armAllAsync(const char* why) {
@@ -2510,7 +2494,7 @@ void buildMenus() {
         Guard g;
         g.ped = t;
         g.name = fmt("Recruit %d", int(g_guards.size()) + 1);
-        enlist(t, true, false);
+        enlist(t, true);
         g_guards.push_back(g);
         for (size_t i = 0; i < g_foes.size();) {
             if (same(g_foes[i].ped, t)) g_foes.erase(g_foes.begin() + std::ptrdiff_t(i));
@@ -2618,7 +2602,7 @@ void buildMenus() {
     g_api->add_info(g_ctx, g_diag, "Status", "Native faults and the kill switch.", diagInfo, nullptr);
     g_api->add_action(g_ctx, g_diag, "Dump State", "Log the squad, foes and settings.", [](void*) { dumpState(); }, nullptr);
     g_api->add_action(g_ctx, g_diag, "Arm Now", "Give every guard the selected weapons.", [](void*) { armAllAsync("arm"); }, nullptr);
-    g_api->add_action(g_ctx, g_diag, "Rearm (allow items)", "Give missing weapons, including melee items.", [](void*) { armAllAsync("rearm"); }, nullptr);
+    g_api->add_action(g_ctx, g_diag, "Rearm", "Give every guard the selected weapon collection again (melee items are never given).", [](void*) { armAllAsync("rearm"); }, nullptr);
     g_api->add_toggle(g_ctx, g_diag, "Native Kill Switch", "Stop every native call from this addon.", gd::g_kill ? 1 : 0,
                       [](void*, int32_t v) { killSwitch(v != 0); }, nullptr);
     g_api->add_action(g_ctx, g_diag, "Clear Native Faults", "Forget natives marked off and try them again.", [](void*) { resetFaults(); }, nullptr);
@@ -2653,7 +2637,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     out->flags = 0;
     snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
-    snprintf(out->version, sizeof out->version, "0.1.1");
+    snprintf(out->version, sizeof out->version, "0.1.2");
     return KEROSENE_OK;
 }
 
@@ -2670,7 +2654,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const Keros
     loadSettings();
     buildMenus();
     api->register_tick(g_ctx, onTick, nullptr);
-    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.1",
+    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.2",
          api->kerosene_version ? api->kerosene_version : "?", api->abi_major, api->abi_minor, api->game_build);
     return KEROSENE_OK;
 }

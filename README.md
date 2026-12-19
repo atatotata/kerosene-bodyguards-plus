@@ -4,7 +4,7 @@ Bodyguards+ is a standalone bodyguard squad addon for **stock Kerosene v0.13.1-a
 its own guards, and it is a Kerosene addon (addon ABI 1.2, no World API). It does not patch or hook core Kerosene, so
 it keeps working across new alphas as long as the addon API does.
 
-> **Untested pre-release.** This is v0.1.1 and has not been tested in game yet. It may crash, misbehave, or fail to
+> **Untested pre-release.** This is v0.1.2 and has not been tested in game yet. It may crash, misbehave, or fail to
 > spawn guards. Back up your Kerosene and save setup first, keep `mods\ViceHook.log` open, and expect to use the
 > Diagnostics kill switch. Treat it as a preview, not a finished feature.
 
@@ -20,7 +20,7 @@ it keeps working across new alphas as long as the addon API does.
 ## Install
 
 1. Make sure stock Kerosene 0.13.1 or later is installed and working.
-2. Unzip `kerosene-bodyguards-plus-v0.1.1.zip` **into the game folder**, so that the files land as:
+2. Unzip `kerosene-bodyguards-plus-v0.1.2.zip` **into the game folder**, so that the files land as:
    - `mods\BodyguardsPlus.asi`
    - (the addon writes its own data under `mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\`)
 3. Start the game. The addon's data folder (`settings.ini`, `state.ini`) is created on first run.
@@ -58,7 +58,7 @@ aimed, follow, hold, bring, dismiss) and links to the detail pages after them.
   fix (combat ability 2, range 0), and a 5 s watchdog that only re-arms when the ped holds nothing, so it cannot
   thrash.
 - **Your Guards** - live health and distance for every slot.
-- **Diagnostics** - state dump, arm, rearm (allows item gives), native kill switch, and a native-fault reset.
+- **Diagnostics** - state dump, arm, rearm (see the Melee limit below), native kill switch, and a native-fault reset.
 
 ## Differences from the built-in Kerosene Bodyguards
 
@@ -76,8 +76,8 @@ aimed, follow, hold, bring, dismiss) and links to the detail pages after them.
   in `mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\`.
 - No lab commands. They are core-only; the Diagnostics page replaces them with actions.
 - Spawning uses Kerosene's `spawn_ped` (ABI 1.2) inside a Kerosene `post_job`; init requires the full-size API
-  table, so ViceHook's `spawnPed` is only a defensive fallback for a table without `spawn_ped`. Core's item give is
-  likewise unavailable; melee items are a best-effort item give, see Limits.
+  table, so ViceHook's `spawnPed` is only a defensive fallback for a table without `spawn_ped`. Armament is the
+  weapon-collection give only, as in core; see the Melee limit below.
 
 ## Coexistence with the built-in Bodyguards
 
@@ -87,10 +87,12 @@ hook or modify core Kerosene, so disabling it leaves core untouched.
 
 ## Known limits
 
-- **Melee** - there is no simple give-weapon native in this SDK. The addon attempts the async item give (the same
-  one core uses) and then sets the current weapon. If the item give is refused by the game, the guard still gets the
-  melee combat style (close range, ability 2) and fights with fists. Verify with `HAS_PED_GOT_WEAPON`; the
-  Diagnostics dump shows health but not the loadout.
+- **Melee** - best effort. The addon never calls the per-item async give (an incomplete item block built by this
+  addon crashed the game in 0.1.1; fixed in 0.1.2). A guard armed with Melee keeps a melee weapon only if it
+  already holds one (for example a recruited ped); otherwise it gets the melee combat style (close range, ability
+  2) and fights with fists. Kerosene's `ped_give_weapon` wraps that give safely but only accepts World-API-owned
+  peds, which `spawn_ped` guards and reclaimed guards are not, so it cannot be used here. Verify with
+  `HAS_PED_GOT_WEAPON`; the Diagnostics dump shows health but not the loadout.
 - **Climb & Vault is experimental and default off.** The shape-test and climb natives are guarded and checked, but
   the exact task behaviour on ledges is unverified. Keep the kill switch within reach.
 - **When You Go Inside (station) is experimental and default off.**
@@ -103,7 +105,7 @@ hook or modify core Kerosene, so disabling it leaves core untouched.
 
 ## Troubleshooting
 
-- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.1 ready (Kerosene <ver>, ABI 1.2, game
+- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.2 ready (Kerosene <ver>, ABI 1.2, game
   <build>)`. If that line is missing, the addon did not load: check the ABI, that Kerosene is 0.13.1 or later,
   and that the `.asi` is directly in `mods\`.
 - If the game crashes or a native faults, the addon's per-call SEH guard counts the fault and the Diagnostics
@@ -120,8 +122,8 @@ You need Visual Studio with the C++ desktop workload (x64 tools) and the Windows
   `third_party\vicehook\`, both copied from stock Kerosene 0.13.1. No external paths are needed.
 - Override with environment variables if you keep your own copies: `KEROSENE_INCLUDE` (a folder containing
   `kerosene_addon.h`) and `VICEHOOK_SDK` (a folder containing `inc\natives.h` and `ViceHook.def` or `ViceHook.lib`).
-- `package.ps1` runs `build.bat`, assembles `dist\kerosene-bodyguards-plus-v0.1.1.zip`, prints its SHA-256 and writes
-  `dist\kerosene-bodyguards-plus-v0.1.1.zip.sha256`.
+- `package.ps1` runs `build.bat`, assembles `dist\kerosene-bodyguards-plus-v0.1.2.zip`, prints its SHA-256 and writes
+  `dist\kerosene-bodyguards-plus-v0.1.2.zip.sha256`.
 
 The build can run on a clean machine because the SDK headers are vendored. It still needs a real Visual Studio C++
 toolchain; the GitHub-hosted `windows-latest` runner has one, but no CI workflow is shipped with this pre-release.

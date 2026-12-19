@@ -3,6 +3,20 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.2] - 2026-12-19
+
+### Fixed
+
+- Fixed: hiring guards could crash the game. The addon no longer calls the
+  item-give native with an incomplete item block; the game processed that bogus
+  block on its own thread and crashed (found by the 2026-12-19 diagnostic run,
+  whose last log line was the give). A guard is armed with the weapon-collection
+  give only, as core Kerosene's bodyguards are. Melee is now best-effort: a guard
+  that already holds a melee weapon keeps it, otherwise it fights with the melee
+  combat style and fists, since no safe per-item give is reachable from this
+  addon (Kerosene's `ped_give_weapon` only accepts World-API-owned peds, which
+  `spawn_ped` and reclaimed guards are not).
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed
