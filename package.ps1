@@ -7,11 +7,18 @@ Set-Location $root
 $asset = 'kerosene-bodyguards-plus-v0.1.1.zip'
 $dist  = Join-Path $root 'dist'
 
-# 1. Build.
+# 1. Build. Push-Location (not an absolute path in cmd) so spaces and '&' in the
+# repo path survive; < nul keeps build.bat from pausing on a /c invocation.
 Write-Host '==> build.bat'
-& cmd /c "`"$root\build.bat`""
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "build.bat failed with exit code $LASTEXITCODE"
+Push-Location $root
+try {
+    & cmd /d /c "call build.bat < nul"
+    $buildRc = $LASTEXITCODE
+} finally {
+    Pop-Location
+}
+if ($buildRc -ne 0) {
+    Write-Error "build.bat failed with exit code $buildRc"
     exit 1
 }
 

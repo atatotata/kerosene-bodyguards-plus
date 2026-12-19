@@ -10,7 +10,7 @@ it keeps working across new alphas as long as the addon API does.
 
 ## Requirements
 
-- **Kerosene 0.13.1 or later recommended** (addon ABI **1.2**; the addon checks it and refuses to load on an older ABI). Older builds without `spawn_ped` fall back to the old spawn path.
+- **Kerosene 0.13.1 or later recommended** (addon ABI **1.2**; the addon checks it and refuses to load on an older ABI). Init requires the full-size API table, so ViceHook `spawnPed` is only a defensive fallback for a table without `spawn_ped`.
 - **ViceHook**, the script hook Kerosene runs on. It comes with Kerosene; you do not install it separately to use the
   addon.
 - The game build this is made against: **GTA VI Xbox Series 1.0.2.1**, PE timestamp **1794606036**. Some combat data
@@ -75,7 +75,8 @@ aimed, follow, hold, bring, dismiss) and links to the detail pages after them.
 - Core's model list and `state.ini` format are core-internal. The addon has its own `settings.ini` and `state.ini`
   in `mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\`.
 - No lab commands. They are core-only; the Diagnostics page replaces them with actions.
-- Spawning uses ViceHook's `spawnPed` inside a Kerosene `post_job`, not core's `vspawn`. Core's item give is
+- Spawning uses Kerosene's `spawn_ped` (ABI 1.2) inside a Kerosene `post_job`; init requires the full-size API
+  table, so ViceHook's `spawnPed` is only a defensive fallback for a table without `spawn_ped`. Core's item give is
   likewise unavailable; melee items are a best-effort item give, see Limits.
 
 ## Coexistence with the built-in Bodyguards

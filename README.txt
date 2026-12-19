@@ -9,7 +9,8 @@ keep mods\ViceHook.log open, and expect to use the Diagnostics kill switch.
 
 Requirements
 ------------
-- Kerosene 0.13.1 or later recommended; older builds fall back to the old spawn path.
+- Kerosene 0.13.1 or later recommended. Init requires the full-size API table,
+  so ViceHook spawnPed is only a defensive fallback for a table without spawn_ped.
 - ViceHook (ships with Kerosene).
 - GTA VI Xbox Series build 1.0.2.1 (PE timestamp 1794606036) under VIctory, offline.
 

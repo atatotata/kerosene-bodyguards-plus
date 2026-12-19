@@ -2154,11 +2154,13 @@ void saveSettings() {
 
 // ABI 1.2 (Kyuhl PR #102): Kerosene's spawn_ped loads the model itself and releases it once created,
 // and it marks the new ped a mission entity so the game never despawns it. Kerosene tracks the ped in this
-// addon's spawned list: the list carries over an addon restart (reactivate), it is not cleared when the addon
-// stops, and delete_spawned only removes entities this addon's spawn calls made, from anywhere. So a guard may
-// be deleted natively here AND by delete_spawned later without error, and neither path is required: dismissing
-// natively keeps reclaimed guards (ViceHook-era spawns, restored from state.ini) working too. Kerosene's
-// World > Clear Area also removes Kerosene-spawned peds, which alive() then prunes from the squad.
+// addon's spawned list, which moves over on reactivate and is not cleared on deactivate; dead or game-removed
+// entries are pruned lazily only when the spawn cap is reached (aliveSpawns), and otherwise drained by
+// delete_spawned through dismiss, banish or the COP refusal below. delete_spawned only removes entities this
+// addon's spawn calls made, from anywhere. So a guard may be deleted natively here AND by delete_spawned
+// later without error, and neither path is required: dismissing natively keeps reclaimed guards
+// (ViceHook-era spawns, restored from state.ini) working too. Kerosene's World > Clear Area also removes
+// Kerosene-spawned peds, which alive() then prunes from the squad.
 // Builds without spawn_ped fall back to ViceHook's spawnPed, kept only for the old path.
 bool deleteGuardPed(const Entity& ped) {
     if (!g_api || !ped.valid()) return false;
@@ -2183,7 +2185,7 @@ void spawnJob(void* user) {
     int variants = 0;
     for (int k = 0; k < 3; ++k)
         if (pr.models[k]) ++variants;
-    const bool viaKerosene = g_api && KEROSENE_API_HAS(g_api, spawn_ped);
+    bool viaKerosene = g_api && KEROSENE_API_HAS(g_api, spawn_ped);
     int made = 0;
     for (int i = 0; i < n && variants > 0; ++i) {
         if (int(g_guards.size()) >= kMax) break;
@@ -2200,6 +2202,13 @@ void spawnJob(void* user) {
         if (viaKerosene) {
             // One guard per frame at most: spread a squad over several frames rather than a burst.
             if (i > 0) WAIT(0);
+            // WAIT yields the fiber: the addon may have been shut down meanwhile (shutdown clears g_api).
+            // Re-check right before the only g_api use on this path; on failure stop cleanly and let the
+            // tail below do the pending accounting without touching g_api (knote/klog no-op when it is null).
+            if (!g_api || !KEROSENE_API_HAS(g_api, spawn_ped)) {
+                viaKerosene = false;
+                break;
+            }
             klog(1, "spawn %d/%d: model %s requested via kerosene", i + 1, n, name);
             uint64_t h[2] = {0, 0};
             rc = g_api->spawn_ped(g_ctx, key, pos.x, pos.y, pos.z, heading(me), h);
@@ -2212,13 +2221,20 @@ void spawnJob(void* user) {
         } else {
             ncallv(N_REQUEST_MODEL, "REQUEST_MODEL", key, 0);
             bool loaded = false;
+            bool apiLost = false;
             for (int w = 0; w < 6000; w += 50) {
                 if (ncall<bool>(N_MODEL_LOADED, "HAS_MODEL_LOADED", key)) {
                     loaded = true;
                     break;
                 }
                 WAIT(50);
+                // Same shutdown race: WAIT(50) can hand the fiber back after g_api was cleared.
+                if (!g_api) {
+                    apiLost = true;
+                    break;
+                }
             }
+            if (apiLost) break;
             klog(1, "spawn %d/%d: model %s %s via vicehook", i + 1, n, name, loaded ? "loaded" : "didn't report loaded; creating anyway");
             const bool madePed = spawnPed(key, pos, heading(me), &ped);
             ncallv(N_MODEL_UNNEEDED, "SET_MODEL_AS_NO_LONGER_NEEDED", key);
@@ -2226,7 +2242,10 @@ void spawnJob(void* user) {
             if (ok) klog(1, "spawn %d/%d: %s created %016llX:%016llX via vicehook", i + 1, n, name,
                          (unsigned long long)ped.a, (unsigned long long)ped.b);
             else klog(1, "spawn %d/%d: %s via vicehook failed", i + 1, n, name);
-            if (i + 1 < n) WAIT(0);
+            if (i + 1 < n) {
+                WAIT(0);
+                // The next iteration, if any, re-checks before using g_api; nothing below uses it here.
+            }
         }
         if (!ok) continue;
         ncallv(N_SET_VISIBLE, "SET_ENTITY_VISIBLE", ped, 1);
