@@ -17,6 +17,29 @@ All notable changes to this project are documented here. The format is based on
   addon (Kerosene's `ped_give_weapon` only accepts World-API-owned peds, which
   `spawn_ped` and reclaimed guards are not).
 
+## [0.1.3] - 2026-12-19
+
+### Added
+
+- Melee and the missing extras of a gun set are now given through Kerosene's
+  World-API `ped_give_weapon` when this Kerosene build exposes it and accepts
+  this addon's `spawn_ped` guards (the World-API fork). Buying guards in a
+  `post_job` (worker fiber) is the only place items are given; a Kerosene that
+  refuses them (stock 0.13.1, or an older fork without the spawned-list rule)
+  is logged once and the addon falls back to the weapon-collection give only.
+  A guard reclaimed from `state.ini` is never in Kerosene's spawned list, so it
+  gets `KEROSENE_BAD_HANDLE` and keeps the collection only. The raw item-give
+  native is never called directly (it crashed the game in 0.1.1). The
+  "Gang Targets" setting gains a third option, **By gang label**, which marks
+  a ped a gang target when Kerosene's `ped_info` reports
+  `category == KEROSENE_CATEGORY_GANG` regardless of its relation to the
+  player — so a faction Ped War holds at RESPECT still gets pursued during a
+  war. Without `ped_info` it falls back to the hate check and logs once.
+- The addon header is now vendored from the Kerosene World-API fork
+  (ABI 1.3); init requires only the stock 1.2 field prefix it calls
+  unconditionally, so it still loads on stock Kerosene 0.13.1 (minor 2) and
+  every World-API use is behind `KEROSENE_API_HAS`.
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed

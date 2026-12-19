@@ -514,7 +514,7 @@ bool g_defend = true, g_assist = true, g_ride = true, g_keep = true, g_hold = fa
 bool g_espAssault = false;     // new option: off
 bool g_gangPursue = false;     // new option: off
 bool g_hostilePursue = false;  // new option: off
-int g_gangTargets = 0, g_gangPoint = kMax;
+int g_gangTargets = 0, g_gangPoint = kMax;  // 0 hated gang, 1 threatening, 2 by gang label
 float g_gangRadius = 80.f;
 int g_station = 0;  // off
 int g_stationPatrol = 2;
@@ -700,13 +700,35 @@ bool hasWeaponForFight(const Entity& p) {
     return false;
 }
 
-// No item gives: the per-item async give needs a complete 48-byte item block whose type token is a
-// game-internal value an addon cannot build, and an incomplete block crashed the game on its own thread
-// (12/19 diag run: the last log line was the give). Kerosene's World API ped_give_weapon wraps that give
-// safely, but it only accepts peds in the caller's World API list (world.peds / adopted); guards made by
-// spawn_ped live in the ABI 1.2 spawned list, and reclaimed guards are in neither, so it would return
-// KEROSENE_BAD_HANDLE for every guard. Armament is the weapon-collection give only, like core bodyguards;
-// melee is best-effort (a guard that already holds a melee weapon keeps it).
+// Item gives only through Kerosene's World API ped_give_weapon, never a raw native call from this addon:
+// the per-item async give needs a complete 48-byte item block whose type token is a game-internal value an
+// addon cannot build, and an incomplete block crashed the game on its own thread (12/19 diag run: the last
+// log line was the give; an incomplete block made the game process it and crash). ped_give_weapon waits on
+// the game's async task, so it is worker-fiber only (KEROSENE_WRONG_FIBER elsewhere) and returns
+// KEROSENE_BAD_HANDLE for a ped that is not in the addon's own lists. The fork's api_ped_give_weapon accepts
+// a living ped in the caller's World API lists OR its ABI 1.2 `spawned` list, so guards just made by
+// spawn_ped in spawnJob (this addon runs in its own post_job there, worker fiber) can be given items. A
+// Kerosene that refuses spawned guards, and a guard reclaimed from state.ini (never in the spawned list),
+// gets KEROSENE_BAD_HANDLE: that is expected, collection-only.
+bool g_itemsRefused = false;  // a BAD_HANDLE told us this Kerosene will not give items to spawned guards
+
+// Give one weapon through Kerosene's ped_give_weapon. Worker fiber only; the caller re-checks g_api after
+// any WAIT before calling this. Returns true when the give landed (KEROSENE_OK, so HAS_PED_GOT_WEAPON holds).
+// On KEROSENE_BAD_HANDLE it latches g_itemsRefused and logs once, so every later guard takes the collection
+// path without a call; on stock Kerosene (no ped_give_weapon field) it returns false without trying.
+bool giveItemViaKerosene(const Entity& p, uint32_t hash, int32_t ammo, bool equip) {
+    if (g_itemsRefused || !g_api || !KEROSENE_API_HAS(g_api, ped_give_weapon) || !hash || !p.valid()) return false;
+    const KeroHandle h{p.a, p.b};
+    const int32_t rc = g_api->ped_give_weapon(g_ctx, h, hash, ammo > 0 ? ammo : 1, equip ? 1 : 0);
+    if (rc == KEROSENE_OK) return true;
+    if (rc == KEROSENE_BAD_HANDLE) {
+        g_itemsRefused = true;
+        klog(1, "items: this Kerosene refuses item gives for spawned guards; collection only");
+    } else if (rc != KEROSENE_NOT_ACTIVE && rc != KEROSENE_WRONG_FIBER) {
+        klog(1, "items: give %08X rc=%d", unsigned(hash), int(rc));
+    }
+    return false;
+}
 
 int weaponSet() {
     if (g_weapon == kWeaponNone || g_weapon == kWeaponMelee) return g_weapon;
@@ -729,8 +751,8 @@ void armNow(Entity p) {
         return;
     }
     if (set == kWeaponMelee) {
-        // Best-effort: no item gives. A guard that already holds a melee weapon keeps it; otherwise the
-        // melee combat style below is all it gets (fists).
+        // Item gives happen in spawnJob (worker fiber); here, on whichever fiber: a guard that already
+        // holds a melee weapon keeps it. Otherwise the melee combat style below is all it gets (fists).
         uint32_t pick = 0;
         if (hasWeapon(p, kMelee[0].hash)) pick = kMelee[0].hash;
         else if (hasWeapon(p, kMelee[1].hash)) pick = kMelee[1].hash;
@@ -748,6 +770,46 @@ void armNow(Entity p) {
         ncallv(N_COMBAT_ABILITY, "SET_PED_COMBAT_ABILITY", p, 2);
         ncallv(N_COMBAT_RANGE, "SET_PED_COMBAT_RANGE", p, 2);
     }
+}
+
+// The item half of arming, worker fiber only (spawnJob): the melee items for the Melee setting (the first
+// one equipped), or the kSetWeapons a collection give left missing for a gun set, through Kerosene's
+// ped_give_weapon. Returns how many gives landed. Each give waits, so this runs inside spawnJob's per-guard
+// step; g_api is re-checked before every call (a WAIT inside a give can land after shutdown cleared it).
+int armItemsViaKerosene(const Entity& p) {
+    if (g_itemsRefused || !g_api || !KEROSENE_API_HAS(g_api, ped_give_weapon) || !alive(p)) return 0;
+    const int set = weaponSet();
+    int given = 0;
+    if (set == kWeaponMelee) {
+        bool equipped = false;
+        for (int i = 0; i < kMeleeCount; ++i) {
+            if (!g_api) break;
+            const uint32_t hash = kMelee[i].hash;
+            if (!hash || hasWeapon(p, hash)) continue;
+            if (giveItemViaKerosene(p, hash, 1, i == 0)) {
+                ++given;
+                if (i == 0) equipped = true;
+            }
+            if (g_itemsRefused) break;
+        }
+        if (!equipped && g_api && alive(p)) {  // first item was held or its give failed: equip the first held one
+            for (int i = 0; i < kMeleeCount; ++i)
+                if (hasWeapon(p, kMelee[i].hash)) {
+                    setCurrentWeapon(p, kMelee[i].hash);
+                    break;
+                }
+        }
+        return given;
+    }
+    if (set == kWeaponNone || set < 0 || set >= kSetCount) return 0;
+    for (int i = 0; i < 3; ++i) {
+        if (!g_api) break;
+        const uint32_t hash = kSetWeapons[set][i];
+        if (!hash || hasWeapon(p, hash)) continue;
+        if (giveItemViaKerosene(p, hash, 250, i == 0)) ++given;
+        if (g_itemsRefused) break;
+    }
+    return given;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1054,6 +1116,51 @@ bool inCombatWithSquad(const Entity& p) {
         if (alive(g.ped) && inCombatWith(p, g.ped)) return true;
     return false;
 }
+// By-gang-label (Gang Targets option 2): a ped is a gang target when Kerosene's ped_info reports
+// category == KEROSENE_CATEGORY_GANG, whatever its relation to the player. api_ped_info needs no
+// ownership (byContext + size checks, then BAD_HANDLE only for a missing/not-a-ped handle), and the call
+// is from-anywhere, so the tick may use it. Cost stays bounded: the category is cached per ped handle
+// for at least 2 s and collectCands scans at most the existing 24 nearby peds. Without ped_info (stock
+// Kerosene) this falls back to the hate check and logs once.
+struct GangCacheEntry {
+    Entity ped;
+    uint32_t category = KEROSENE_CATEGORY_OTHER;
+    double at = -1e9;
+};
+GangCacheEntry g_gangCache[64];
+int g_gangCacheNext = 0;
+bool g_gangLabelMissLogged = false;
+
+bool relationHatesPlayer(const Entity& p);  // defined just below; gangByLabel falls back to it
+
+bool gangByLabel(const Entity& p, double now) {
+    if (!g_api || !KEROSENE_API_HAS(g_api, ped_info)) {
+        if (!g_gangLabelMissLogged) {
+            g_gangLabelMissLogged = true;
+            if (g_api) klog(1, "gang label: this Kerosene has no ped_info; falling back to the hate check");
+        }
+        return relationHatesPlayer(p);  // no ped_info: fail to the option-0 rule
+    }
+    int staleSlot = -1;
+    for (int s = 0; s < int(sizeof g_gangCache / sizeof g_gangCache[0]) && staleSlot < 0; ++s) {
+        GangCacheEntry& e = g_gangCache[s];
+        if (e.ped.valid() && same(e.ped, p)) {
+            if (now - e.at < 2.0) return e.category == KEROSENE_CATEGORY_GANG;
+            staleSlot = s;  // stale entry for this ped: refresh it in place below
+        }
+    }
+    KeroPedInfoV1 info{};
+    info.size = sizeof info;
+    const KeroHandle h{p.a, p.b};
+    if (g_api->ped_info(g_ctx, h, &info) != KEROSENE_OK) return relationHatesPlayer(p);
+    GangCacheEntry& slot = g_gangCache[staleSlot >= 0 ? staleSlot : g_gangCacheNext];
+    if (staleSlot < 0) g_gangCacheNext = (g_gangCacheNext + 1) % int(sizeof g_gangCache / sizeof g_gangCache[0]);
+    slot.ped = p;
+    slot.category = info.category;
+    slot.at = now;
+    return info.category == KEROSENE_CATEGORY_GANG;
+}
+
 bool relationHatesPlayer(const Entity& p) {
     const Entity me = playerPed();
     if (!me.valid()) return false;
@@ -1175,7 +1282,11 @@ void collectCands(vector<Cand>& out) {
         const float d = dist(coords(p), c);
         if (d > radius) return;
         const bool hostile = hostileToUs(p);
-        const bool gang = !hostile && relationHatesPlayer(p) && g_gangTargets == 0;
+        bool gang = false;
+        if (!hostile) {
+            if (g_gangTargets == 0) gang = relationHatesPlayer(p);
+            else if (g_gangTargets == 2) gang = gangByLabel(p, g_now);
+        }
         if (!hostile && !gang) return;
         const int kind = hostile ? kKindHostile : kKindGang;
         if (kind == kKindGang && !g_gangPursue) return;
@@ -2093,7 +2204,7 @@ void loadSettings() {
     g_espAssault = ini.geti("esp_assault", 0) != 0;
     g_gangPursue = ini.geti("gang_pursue", 0) != 0;
     g_hostilePursue = ini.geti("hostile_pursue", 0) != 0;
-    g_gangTargets = std::max(0, std::min(ini.geti("gang_targets", g_gangTargets), 1));
+    g_gangTargets = std::max(0, std::min(ini.geti("gang_targets", g_gangTargets), 2));
     g_gangPoint = std::max(1, std::min(ini.geti("gang_point", g_gangPoint), kMax));
     g_gangRadius = std::max(25.f, std::min(ini.getf("gang_radius", g_gangRadius), 500.f));
     g_station = std::max(0, std::min(ini.geti("station", 0), 2));
@@ -2243,7 +2354,13 @@ void spawnJob(void* user) {
         g.ped = ped;
         g.name = fmt("%s %d", pr.label, int(g_guards.size()) + 1);
         enlist(ped, true);
-        klog(0, "spawn %d/%d: armed (collection)", i + 1, n);
+        // Items through Kerosene's ped_give_weapon (worker fiber here, inside this post_job): melee items
+        // for the Melee setting (first equipped), or the collection's missing guns. None of this may run on
+        // the tick; arming elsewhere stays collection-only. The give waits, so re-check g_api after it.
+        const int given = armItemsViaKerosene(ped);
+        if (!g_api) break;  // shut down during the give: stop without touching g_api again
+        if (given > 0) klog(0, "spawn %d/%d: armed (collection, %d items via kerosene)", i + 1, n, given);
+        else klog(0, "spawn %d/%d: armed (collection)", i + 1, n);
         if (veh.valid() && g_ride) seat(g, veh);
         g_guards.push_back(g);
         ++made;
@@ -2380,7 +2497,7 @@ void onWeaponList(void*, int32_t v) {
 void buildMenus() {
     if (g_built) return;
     const char* const kWeaponOptions[] = {"Basic", "Gunslinger", "Heavy", "Stealth", "Melee", "Own Weapons"};
-    const char* const kGangOptions[] = {"All gang", "Threatening only"};
+    const char* const kGangOptions[] = {"All gang", "Threatening only", "By gang label"};
     const char* const kStationOptions[] = {"Off", "Wait outside", "Patrol"};
     const char* const kYesNo[] = {"Off", "On"};
     const char* presetLabels[kPresetCount];
@@ -2564,8 +2681,8 @@ void buildMenus() {
                       [](void*, int32_t v) { g_hostilePursue = v != 0; saveSettings(); }, nullptr);
     g_api->add_toggle(g_ctx, g_targets, "Pursue Gang Peds", "Chase peds whose group hates you (see README).", g_gangPursue ? 1 : 0,
                       [](void*, int32_t v) { g_gangPursue = v != 0; saveSettings(); }, nullptr);
-    g_api->add_list(g_ctx, g_targets, "Gang Targets", "All hated peds, or only ones already threatening.", kGangOptions, 2,
-                    g_gangTargets, [](void*, int32_t v) { g_gangTargets = std::max(0, std::min(int(v), 1)); saveSettings(); }, nullptr);
+    g_api->add_list(g_ctx, g_targets, "Gang Targets", "All hated peds, only ones already threatening, or by Kerosene's gang label regardless of relation.", kGangOptions, 3,
+                    g_gangTargets, [](void*, int32_t v) { g_gangTargets = std::max(0, std::min(int(v), 2)); saveSettings(); }, nullptr);
     g_api->add_int(g_ctx, g_targets, "Point Guards", "How many guards may chase at once.", g_gangPoint, 1, kMax, 1, "%d",
                    [](void*, int32_t v) { g_gangPoint = std::max(1, std::min(int(v), kMax)); saveSettings(); }, nullptr);
     g_api->add_int(g_ctx, g_targets, "Pursuit Radius", "How far a target may be to start or continue a pursuit.", int(g_gangRadius), 25, 500, 5,
@@ -2637,13 +2754,22 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     out->flags = 0;
     snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
-    snprintf(out->version, sizeof out->version, "0.1.2");
+    snprintf(out->version, sizeof out->version, "0.1.3");
     return KEROSENE_OK;
 }
 
 extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* api) {
     if (!api) return KEROSENE_BAD_ARG;
-    if (api->abi_major != KEROSENE_ADDON_ABI_MAJOR || api->size < sizeof(KeroseneApiV1) ||
+    // Require only the stock ABI 1.2 prefix this addon calls unconditionally (register_tick, post_job,
+    // the menu builders, notify, log, get_data_dir): the vendored header is the World-API fork's ABI 1.3
+    // superset, and a full-size check would refuse stock Kerosene 0.13.1 (minor 2, the shorter table, but
+    // a byte-identical prefix). Every fork field is behind KEROSENE_API_HAS at its use site.
+    if (api->abi_major != KEROSENE_ADDON_ABI_MAJOR || !KEROSENE_API_HAS(api, register_tick) ||
+        !KEROSENE_API_HAS(api, post_job) || !KEROSENE_API_HAS(api, menu_create) ||
+        !KEROSENE_API_HAS(api, add_action) || !KEROSENE_API_HAS(api, add_toggle) ||
+        !KEROSENE_API_HAS(api, add_int) || !KEROSENE_API_HAS(api, add_list) ||
+        !KEROSENE_API_HAS(api, add_link) || !KEROSENE_API_HAS(api, add_info) ||
+        !KEROSENE_API_HAS(api, notify) || !KEROSENE_API_HAS(api, log) ||
         !KEROSENE_API_HAS(api, get_data_dir))
         return KEROSENE_UNSUPPORTED_ABI;
     g_api = api;
@@ -2654,7 +2780,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const Keros
     loadSettings();
     buildMenus();
     api->register_tick(g_ctx, onTick, nullptr);
-    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.2",
+    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.3",
          api->kerosene_version ? api->kerosene_version : "?", api->abi_major, api->abi_minor, api->game_build);
     return KEROSENE_OK;
 }

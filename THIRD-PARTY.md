@@ -6,8 +6,12 @@ third-party material, which keeps its own terms.
 ## Kerosene (MIT)
 
 - `src/bodyguardsplus.cpp` is ported from Kerosene's bodyguard code.
-- `include/kerosene_addon.h` is vendored from stock Kerosene 0.13.1 (the addon
-  API header, version 1.2, by NaVAWU; 1.2 spawning by Kyuhl).
+- `include/kerosene_addon.h` is vendored unchanged from the Kerosene World-API
+  fork (atatotata/Kerosene, branch `feature/world-api-0.13.1`, commit
+  `dfff4732d8dbb35818cff3942efd3b69370e6c34`; see `include/VENDORED.md`). It is a
+  superset of stock Kerosene 0.13.1's addon API header (version 1.2 by NaVAWU;
+  1.2 spawning by Kyuhl): the stock 1.2 fields come first, unchanged, and the
+  fork's World API is appended after them.
 
 Copyright (c) 2026 ACDevkit and the Kerosene contributors
 (https://github.com/ACDevkit/Kerosene, https://kerosene.gg).
