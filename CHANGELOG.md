@@ -3,6 +3,22 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.4] - 2026-12-19
+
+### Fixed
+
+- Fixed: with the weapon setting on Melee, guards kept switching back to
+  firearms in play. A guard's combat pick takes the best weapon it carries, and
+  the security models carry a firearm in their default inventory, so a melee
+  set at hire did not stick. A Melee hire now has every firearm removed in the
+  spawn job (through Kerosene's own `_REMOVE_PED_WEAPONS_OF_TYPE`, the native
+  its loadouts clear guns with) before the melee items are given, and the tick
+  re-equips the melee (at most once per second per guard, logged once per held
+  weapon) if the game still switches it out. The Melee setting never receives
+  a weapon collection on any path. The Baseball Bat item now uses the
+  catalogued hash `0x29E48687` (the old `0x185AE7B8` was refused with
+  `KEROSENE_ERROR` on every hire).
+
 ## [0.1.2] - 2026-12-19
 
 ### Fixed

@@ -4,7 +4,7 @@ Bodyguards+ is a standalone bodyguard squad addon for **stock Kerosene v0.13.1-a
 its own guards, and it is a Kerosene addon (addon ABI 1.2, no World API). It does not patch or hook core Kerosene, so
 it keeps working across new alphas as long as the addon API does.
 
-> **Untested pre-release.** This is v0.1.3 and has not been tested in game yet. It may crash, misbehave, or fail to
+> **Untested pre-release.** This is v0.1.4 and has not been tested in game yet. It may crash, misbehave, or fail to
 > spawn guards. Back up your Kerosene and save setup first, keep `mods\ViceHook.log` open, and expect to use the
 > Diagnostics kill switch. Treat it as a preview, not a finished feature.
 
@@ -20,7 +20,7 @@ it keeps working across new alphas as long as the addon API does.
 ## Install
 
 1. Make sure stock Kerosene 0.13.1 or later is installed and working.
-2. Unzip `kerosene-bodyguards-plus-v0.1.3.zip` **into the game folder**, so that the files land as:
+2. Unzip `kerosene-bodyguards-plus-v0.1.4.zip` **into the game folder**, so that the files land as:
    - `mods\BodyguardsPlus.asi`
    - (the addon writes its own data under `mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\`)
 3. Start the game. The addon's data folder (`settings.ini`, `state.ini`) is created on first run.
@@ -93,10 +93,15 @@ hook or modify core Kerosene, so disabling it leaves core untouched.
 ## Known limits
 
 - **Melee** - on a Kerosene whose `ped_give_weapon` accepts this addon's `spawn_ped` guards (the World-API
-  fork), the Melee setting works: each hired guard is given the melee items inside the spawn job (the first one
-  equipped; the log says `armed (collection, N items via kerosene)`), and gun sets get the items a collection
-  give left missing. The addon never calls the per-item async give directly — an incomplete item block built by
-  this addon crashed the game in 0.1.1; it only ever goes through Kerosene's `ped_give_weapon`. On stock
+  fork), the Melee setting works: inside the spawn job each hire has every firearm it carries removed (through
+  `_REMOVE_PED_WEAPONS_OF_TYPE`, the same native Kerosene's own loadout apply clears guns with) and is then
+  given the melee items (the first one equipped; the log says `armed (collection, N items via kerosene)`), and
+  gun sets get the items a collection give left missing. The addon never calls the per-item async give directly
+  — an incomplete item block built by this addon crashed the game in 0.1.1; it only ever goes through
+  Kerosene's `ped_give_weapon`. Because the game's combat pick prefers the best weapon a ped carries, and the
+  security models carry a firearm by default, the tick also re-equips the melee (at most once a second per
+  guard, combat ability 2 / range 0 re-applied) if a Melee guard is holding something else; the removal above
+  usually makes that a no-op. The Melee setting never receives a weapon collection on any path. On stock
   Kerosene (no such acceptance, or no `ped_give_weapon` field at all) the gives are refused once
   (`KEROSENE_BAD_HANDLE`) and the addon falls back to the collection, exactly as in 0.1.2: a Melee guard then
   keeps only a melee weapon it already holds (for example a recruited ped) and otherwise fights with the melee
@@ -115,7 +120,7 @@ hook or modify core Kerosene, so disabling it leaves core untouched.
 
 ## Troubleshooting
 
-- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.3 ready (Kerosene <ver>, ABI 1.2, game
+- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.4 ready (Kerosene <ver>, ABI 1.2, game
   <build>)`. If that line is missing, the addon did not load: check the ABI, that Kerosene is 0.13.1 or later,
   and that the `.asi` is directly in `mods\`.
 - If the game crashes or a native faults, the addon's per-call SEH guard counts the fault and the Diagnostics
@@ -132,8 +137,8 @@ You need Visual Studio with the C++ desktop workload (x64 tools) and the Windows
   `third_party\vicehook\`, both copied from stock Kerosene 0.13.1. No external paths are needed.
 - Override with environment variables if you keep your own copies: `KEROSENE_INCLUDE` (a folder containing
   `kerosene_addon.h`) and `VICEHOOK_SDK` (a folder containing `inc\natives.h` and `ViceHook.def` or `ViceHook.lib`).
-- `package.ps1` runs `build.bat`, assembles `dist\kerosene-bodyguards-plus-v0.1.3.zip`, prints its SHA-256 and writes
-  `dist\kerosene-bodyguards-plus-v0.1.3.zip.sha256`.
+- `package.ps1` runs `build.bat`, assembles `dist\kerosene-bodyguards-plus-v0.1.4.zip`, prints its SHA-256 and writes
+  `dist\kerosene-bodyguards-plus-v0.1.4.zip.sha256`.
 
 The build can run on a clean machine because the SDK headers are vendored. It still needs a real Visual Studio C++
 toolchain; the GitHub-hosted `windows-latest` runner has one, but no CI workflow is shipped with this pre-release.

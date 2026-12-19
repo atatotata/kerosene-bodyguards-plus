@@ -201,6 +201,7 @@ enum : uint64_t {
     N_HELD_WEAPON = 0xA8FED2547BDA3A0Full,
     N_SET_WEAPON = 0xAB6883F352096D4Dull,
     N_GIVE_COLLECTION = 0x338DA2FB7665FB50ull,
+    N_REMOVE_WEAPONS_OF_TYPE = 0xEA2BB98924C11E6Cull,  // _REMOVE_PED_WEAPONS_OF_TYPE(ped, carry class 1..3)
     N_REGISTER_TARGET = 0x05CB045DD0DA2651ull,
     N_CUR_TARGET = 0x6BFF5F4A3299015Dull,
     N_FACING = 0xF5ABA55C28E9B624ull,
@@ -660,7 +661,7 @@ struct Melee {
     const char* name;
     uint32_t hash;
 };
-const Melee kMelee[] = {{"Machete", 0xED6E6008u},  {"Baseball Bat", 0x185AE7B8u}, {"Combat Knife", 0x4969611Cu},
+const Melee kMelee[] = {{"Machete", 0xED6E6008u},  {"Baseball Bat", 0x29E48687u}, {"Combat Knife", 0x4969611Cu},
                         {"Crowbar", 0xD39BACD9u},  {"Brass Knuckles", 0xE9578D10u}};
 const int kMeleeCount = int(sizeof kMelee / sizeof kMelee[0]);
 
@@ -698,6 +699,47 @@ bool hasWeaponForFight(const Entity& p) {
     for (int s = 0; s < kSetCount; ++s)
         if (gunsHeld(p, s) > 0) return true;
     return false;
+}
+
+// Melee only: remove every firearm the guard is carrying, so the game's combat weapon pick has nothing to
+// fall back to but the melee it holds. A fresh guard of the security presets carries a firearm in its
+// default inventory, and SET_CURRENT_PED_WEAPON to a melee weapon does not stick against it (0.1.3 field
+// report: melee guards kept switching back to firearms). _REMOVE_PED_WEAPONS_OF_TYPE(ped, carry class)
+// takes one carry class off the body per call (3 = long gun, 2 = handgun), the same native Kerosene's own
+// loadout apply uses to clear a kind (weapons.cpp:241,387); it removes, it neither drops nor stores. That
+// removes the first carried weapon of the class per call, so call until the class is empty or a call took
+// nothing away, then the same for the next class. The few carried-hash probes are Bodyguards+'s own
+// HAS_PED_GOT_WEAPON reads over the set/melee tables. Worker fiber only (spawnJob), like the item gives.
+int weaponSet();  // defined just below the helper; removeFirearmsViaKerosene gates on the Melee setting
+
+void removeFirearmsViaKerosene(const Entity& p) {
+    if (weaponSet() != kWeaponMelee || !alive(p) || gd::off(N_REMOVE_WEAPONS_OF_TYPE)) return;
+    for (int cls = 3; cls >= 2; --cls) {
+        bool any = false;
+        for (int s = 0; s < kSetCount && !any; ++s)
+            for (int i = 0; i < 3; ++i)
+                if (kSetWeapons[s][i] && hasWeapon(p, kSetWeapons[s][i])) any = true;
+        if (!any) continue;  // no gun from our tables (or none at all): nothing to remove for this class
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            vector<uint32_t> before;
+            for (int s = 0; s < kSetCount; ++s)
+                for (int i = 0; i < 3; ++i)
+                    if (kSetWeapons[s][i] && hasWeapon(p, kSetWeapons[s][i])) before.push_back(kSetWeapons[s][i]);
+            for (int i = 0; i < kMeleeCount; ++i)
+                if (hasWeapon(p, kMelee[i].hash)) before.push_back(kMelee[i].hash);
+            if (before.empty()) break;
+            // One removal takes the first carried weapon of the class; repeat, bounded, and give nothing back.
+            ncallv(N_REMOVE_WEAPONS_OF_TYPE, "_REMOVE_PED_WEAPONS_OF_TYPE", p, cls);
+            bool took = false;
+            for (int f = 0; f < 45 && !took; ++f) {
+                WAIT(0);
+                if (!g_api) return;
+                for (uint32_t h : before)
+                    if (!hasWeapon(p, h)) took = true;
+            }
+            if (!took) break;  // the game took nothing for this class: stop, do not loop
+        }
+    }
 }
 
 // Item gives only through Kerosene's World API ped_give_weapon, never a raw native call from this addon:
@@ -844,6 +886,8 @@ struct Guard {
     double climbAt = 0, climbEpisodeAt = 0, climbLogAt = 0, climbApplyAt = 0;
     double armAt = 0, unarmedLogAt = 0;
     bool meleeLogged = false;
+    double meleeHoldAt = 0;
+    uint32_t meleeHoldLoggedFor = 0;
     int climbTries = 0;
     bool climbGivenUp = false;
     Vector3 climbFrom{};
@@ -1777,6 +1821,33 @@ void regroup() {
                 }
             }
         }
+        // Melee hold (tick): the combat AI re-decides the held weapon every regroup, and a firearm it still
+        // carries wins over the melee we set at hire (0.1.3). When the Melee setting is on and this guard is
+        // holding something that is not melee while it carries a melee item, put the melee back in its hand:
+        // at most one re-equip native per guard per second, and one log line per guard per held weapon.
+        // No item is given here (gives wait; the tick is the wrong fiber) and no collection either.
+        if (weaponSet() == kWeaponMelee && g_now - g.meleeHoldAt >= 1.0) {
+            const uint32_t held = heldWeapon(g.ped);
+            if (held && !isMeleeHash(held) && meleeHeld(g.ped) > 0) {
+                g.meleeHoldAt = g_now;
+                uint32_t pick = 0;
+                for (int i = 0; i < kMeleeCount; ++i)
+                    if (hasWeapon(g.ped, kMelee[i].hash)) {
+                        pick = kMelee[i].hash;
+                        break;
+                    }
+                if (pick) {
+                    setCurrentWeapon(g.ped, pick);
+                    ncallv(N_COMBAT_ABILITY, "SET_PED_COMBAT_ABILITY", g.ped, 2);
+                    ncallv(N_COMBAT_RANGE, "SET_PED_COMBAT_RANGE", g.ped, 0);
+                    if (g.meleeHoldLoggedFor != held) {
+                        g.meleeHoldLoggedFor = held;
+                        klog(0, "melee hold: %s switched back to melee %08X (was %08X)", g.name.c_str(), unsigned(pick),
+                             unsigned(held));
+                    }
+                }
+            }
+        }
         if (g_hold || g_stationed || (g.ride.valid() && !g_foes.empty())) continue;
         if (!g_foes.empty() || g.pursueActive) continue;
         if (!ncall<bool>(N_GROUP_MEMBER, "IS_PED_GROUP_MEMBER", g.ped, me, 0)) {
@@ -2355,8 +2426,13 @@ void spawnJob(void* user) {
         g.name = fmt("%s %d", pr.label, int(g_guards.size()) + 1);
         enlist(ped, true);
         // Items through Kerosene's ped_give_weapon (worker fiber here, inside this post_job): melee items
-        // for the Melee setting (first equipped), or the collection's missing guns. None of this may run on
-        // the tick; arming elsewhere stays collection-only. The give waits, so re-check g_api after it.
+        // for the Melee setting (first equipped), or the collection's missing guns. With the Melee setting,
+        // take every firearm off the guard first, while it is still in this job and before the tick can give
+        // it anything: the combat AI picks the best weapon it holds, so a melee it merely carries loses to a
+        // gun it also carries (0.1.3). None of this may run on the tick; arming elsewhere stays off. The gives
+        // and the removes wait, so re-check g_api after each of them.
+        if (weaponSet() == kWeaponMelee) removeFirearmsViaKerosene(ped);
+        if (!g_api) break;  // shut down during the remove: stop without touching g_api again
         const int given = armItemsViaKerosene(ped);
         if (!g_api) break;  // shut down during the give: stop without touching g_api again
         if (given > 0) klog(0, "spawn %d/%d: armed (collection, %d items via kerosene)", i + 1, n, given);
@@ -2754,7 +2830,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     out->flags = 0;
     snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
-    snprintf(out->version, sizeof out->version, "0.1.3");
+    snprintf(out->version, sizeof out->version, "0.1.4");
     return KEROSENE_OK;
 }
 
@@ -2780,7 +2856,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const Keros
     loadSettings();
     buildMenus();
     api->register_tick(g_ctx, onTick, nullptr);
-    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.3",
+    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.4",
          api->kerosene_version ? api->kerosene_version : "?", api->abi_major, api->abi_minor, api->game_build);
     return KEROSENE_OK;
 }
