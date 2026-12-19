@@ -701,46 +701,115 @@ bool hasWeaponForFight(const Entity& p) {
     return false;
 }
 
-// Melee only: remove every firearm the guard is carrying, so the game's combat weapon pick has nothing to
-// fall back to but the melee it holds. A fresh guard of the security presets carries a firearm in its
-// default inventory, and SET_CURRENT_PED_WEAPON to a melee weapon does not stick against it (0.1.3 field
-// report: melee guards kept switching back to firearms). _REMOVE_PED_WEAPONS_OF_TYPE(ped, carry class)
-// takes one carry class off the body per call (3 = long gun, 2 = handgun), the same native Kerosene's own
-// loadout apply uses to clear a kind (weapons.cpp:241,387); it removes, it neither drops nor stores. That
-// removes the first carried weapon of the class per call, so call until the class is empty or a call took
-// nothing away, then the same for the next class. The few carried-hash probes are Bodyguards+'s own
-// HAS_PED_GOT_WEAPON reads over the set/melee tables. Worker fiber only (spawnJob), like the item gives.
-int weaponSet();  // defined just below the helper; removeFirearmsViaKerosene gates on the Melee setting
+// Melee only: get a firearm out of the guard's hands, so the game's combat weapon pick has nothing to
+// fall back to but the melee. A fresh guard of the security presets carries a firearm in its default
+// inventory, and SET_CURRENT_PED_WEAPON to a melee weapon does not stick against it (0.1.3/0.1.4 field
+// reports: melee guards kept switching back to firearms every few seconds). Worker fiber only (spawnJob
+// and the strip job below), like the item gives: removals may wait while the game takes a weapon away.
+//
+// _REMOVE_PED_WEAPONS_OF_TYPE(ped, carry class) takes one carry class off the body per call (3 = long
+// gun, 2 = handgun) - the same native Kerosene's own loadout apply uses to clear a kind (weapons.cpp:241,
+// 387). It removes, it neither drops nor stores, and it skips weapons that have no object on the body
+// (weapons.cpp:241-245), so a just-created guard's default guns may not be removable yet at spawn time:
+// whatever is still held then is taken here in play instead, when it has a body object. Kerosene's
+// clearKind (:373-405) is the pattern: remove by class, wait for the weapon to leave, give back anything
+// not of the kind being cleared. This addon does not carry Kerosene's full weapon catalog, so "carried"
+// is probed with HAS_PED_GOT_WEAPON over the set tables, the known default guns below, the melee items,
+// and any hash seen held before; the class of a hash comes from the small table below (a hash not in it
+// is tried as class 3, then class 2, as Kerosene's loader does for unclassified weapons).
+struct KnownGun {
+    uint32_t hash;
+    int cls;  // 3 long gun, 2 handgun
+};
+const KnownGun kKnownGuns[] = {
+    {0x5875B5DCu, 2},  // Klose K17 (Basic / Gunslinger collection)
+    {0xF802B279u, 3},  // Pump Action Shotgun (Basic)
+    {0x58A6DAA2u, 2},  // Klose K17 MCD (Gunslinger)
+    {0x98FD64C0u, 2},  // Duke Mustang .357 (Gunslinger)
+    {0x5C8D3FBBu, 3},  // Combat SMG (Gunslinger / Stealth)
+    {0xE1697765u, 3},  // KZ-59 (Heavy)
+    {0xF83634D3u, 3},  // Combat Shotgun (Heavy)
+    {0xBD56DB74u, 3},  // Heavy Sniper (Heavy)
+    {0xB6617F6Eu, 2},  // Automatic Pistol (Stealth)
+    {0x88996B66u, 3},  // Compact Assault Rifle (Stealth)
+    // Default-inventory guns seen on fresh security guards in 0.1.4 field tests (class by weapon kind):
+    {0xF238661Cu, 3},  // Moreland 850 (shotgun)
+    {0x298D4E30u, 3},  // Duke 556 (rifle)
+    {0x7F0243FEu, 2},  // Pistol (Story Version)
+};
+const int kKnownGunCount = int(sizeof kKnownGuns / sizeof kKnownGuns[0]);
 
-void removeFirearmsViaKerosene(const Entity& p) {
-    if (weaponSet() != kWeaponMelee || !alive(p) || gd::off(N_REMOVE_WEAPONS_OF_TYPE)) return;
+int knownGunClass(uint32_t h) {
+    for (int i = 0; i < kKnownGunCount; ++i)
+        if (kKnownGuns[i].hash == h) return kKnownGuns[i].cls;
+    for (int s = 0; s < kSetCount; ++s)
+        for (int i = 0; i < 3; ++i)
+            if (kSetWeapons[s][i] == h) return 0;  // a collection gun: class unknown to us, probe below
+    return 0;
+}
+
+int weaponSet();  // defined just below the helpers; the strip runs only for the Melee setting
+bool giveItemViaKerosene(const Entity& p, uint32_t hash, int32_t ammo, bool equip);  // defined below
+
+// Everything of interest on one guard right now: which probe hashes it holds. Kept deliberately cheap.
+struct CarriedProbe {
+    vector<uint32_t> guns;   // firearms held, from the tables and the seen-default list
+    vector<uint32_t> melee;  // melee items held
+};
+
+CarriedProbe probeCarried(const Entity& p) {
+    CarriedProbe c;
+    for (int i = 0; i < kKnownGunCount; ++i)
+        if (hasWeapon(p, kKnownGuns[i].hash)) c.guns.push_back(kKnownGuns[i].hash);
+    for (int s = 0; s < kSetCount; ++s)
+        for (int i = 0; i < 3; ++i) {
+            const uint32_t h = kSetWeapons[s][i];
+            if (h && hasWeapon(p, h) && std::find(c.guns.begin(), c.guns.end(), h) == c.guns.end())
+                c.guns.push_back(h);
+        }
+    for (int i = 0; i < kMeleeCount; ++i)
+        if (hasWeapon(p, kMelee[i].hash)) c.melee.push_back(kMelee[i].hash);
+    return c;
+}
+
+// Spawn-time strip (worker fiber, inside spawnJob): remove each probed gun by its class, repeat while a
+// class still holds one, and give back any melee the remove also took (via ped_give_weapon, never a raw
+// give). Logs how many went and what stayed; a gun that never leaves usually has no body object yet, the
+// log says so and the on-demand strip takes it in play. Returns the number of guns removed.
+int removeFirearmsViaKerosene(const Entity& p) {
+    if (weaponSet() != kWeaponMelee || !alive(p) || gd::off(N_REMOVE_WEAPONS_OF_TYPE)) return 0;
+    const CarriedProbe baseline = probeCarried(p);  // melee held before the strip, for the give-back below
+    int removed = 0;
     for (int cls = 3; cls >= 2; --cls) {
-        bool any = false;
-        for (int s = 0; s < kSetCount && !any; ++s)
-            for (int i = 0; i < 3; ++i)
-                if (kSetWeapons[s][i] && hasWeapon(p, kSetWeapons[s][i])) any = true;
-        if (!any) continue;  // no gun from our tables (or none at all): nothing to remove for this class
         for (int attempt = 0; attempt < 4; ++attempt) {
-            vector<uint32_t> before;
-            for (int s = 0; s < kSetCount; ++s)
-                for (int i = 0; i < 3; ++i)
-                    if (kSetWeapons[s][i] && hasWeapon(p, kSetWeapons[s][i])) before.push_back(kSetWeapons[s][i]);
-            for (int i = 0; i < kMeleeCount; ++i)
-                if (hasWeapon(p, kMelee[i].hash)) before.push_back(kMelee[i].hash);
-            if (before.empty()) break;
-            // One removal takes the first carried weapon of the class; repeat, bounded, and give nothing back.
+            const CarriedProbe before = probeCarried(p);
+            vector<uint32_t> inClass;
+            for (uint32_t h : before.guns)
+                if (!knownGunClass(h) || knownGunClass(h) == cls) inClass.push_back(h);
+            if (inClass.empty()) break;
             ncallv(N_REMOVE_WEAPONS_OF_TYPE, "_REMOVE_PED_WEAPONS_OF_TYPE", p, cls);
-            bool took = false;
-            for (int f = 0; f < 45 && !took; ++f) {
+            bool gone = false;
+            for (int f = 0; f < 45 && !gone; ++f) {
                 WAIT(0);
-                if (!g_api) return;
-                for (uint32_t h : before)
-                    if (!hasWeapon(p, h)) took = true;
+                if (!g_api) return removed;
+                for (uint32_t h : inClass)
+                    if (!hasWeapon(p, h)) gone = true;
             }
-            if (!took) break;  // the game took nothing for this class: stop, do not loop
+            if (!gone) break;  // nothing left the inventory for this class: stop, do not loop
+            for (uint32_t h : inClass)
+                if (!hasWeapon(p, h)) ++removed;
         }
     }
+    if (!g_api) return removed;
+    // Give back any melee a class remove also took (the give-back Kerosene's clearKind does at
+    // weapons.cpp:398-406): baseline melee that is no longer held. Through ped_give_weapon only.
+    for (uint32_t h : baseline.melee) {
+        if (!g_api) break;
+        if (!hasWeapon(p, h)) giveItemViaKerosene(p, h, 1, false);
+    }
+    return removed;
 }
+
 
 // Item gives only through Kerosene's World API ped_give_weapon, never a raw native call from this addon:
 // the per-item async give needs a complete 48-byte item block whose type token is a game-internal value an
@@ -888,6 +957,10 @@ struct Guard {
     bool meleeLogged = false;
     double meleeHoldAt = 0;
     uint32_t meleeHoldLoggedFor = 0;
+    double stripAt = 0;            // last on-demand strip queued for this guard (throttle)
+    bool stripInFlight = false;    // one strip job at a time per guard
+    uint32_t stripFailsHash = 0;   // a hash whose class took nothing twice: stop trying it for this guard
+    int stripFails = 0;
     int climbTries = 0;
     bool climbGivenUp = false;
     Vector3 climbFrom{};
@@ -947,6 +1020,122 @@ Guard* guardOf(const Entity& e) {
     return nullptr;
 }
 bool isGuard(const Entity& e) { return e.valid() && guardOf(e) != nullptr; }
+// -----------------------------------------------------------------------------------------------------------
+// on-demand melee strip (worker fiber): a Melee guard still holding a firearm H in play loses it here.
+// Queueing lives in the tick (regroup); this runs in a post_job, so the remove and any give-back may
+// wait. The job param packs H (hash) in the high word and the ped handle's `a` in the low word; it finds
+// the guard by that handle and re-checks it is still alive and still ours before every native. The guard
+// is re-found at the end (the list may have moved). Class of H: the known table, else try 3 then 2; a
+// class that took nothing twice for the same hash on this guard stops being tried for it.
+struct StripJobParam {
+    Entity ped;
+    uint32_t hash;
+};
+StripJobParam* g_stripParam = nullptr;  // one strip at a time, squad-wide (jobs are cheap; the throttle is per guard)
+
+void stripJob(void* user) {
+    StripJobParam* sp = static_cast<StripJobParam*>(user);
+    if (!sp) return;
+    // Ownership: the job owns the param from here on. The queueing side deletes it only when post_job
+    // refused to enqueue it (see regroup); once queued, the job deletes it on every exit through this
+    // guard, and the guard clears the squad-wide in-flight pointer only while it still points here, so a
+    // stale job can never clear a newer job's throttle flag (and never use freed memory).
+    struct StripDone {
+        StripJobParam* sp;
+        ~StripDone() {
+            if (g_stripParam == sp) g_stripParam = nullptr;
+            delete sp;
+        }
+    };
+    StripDone done{sp};
+    const Entity ped = sp->ped;
+    const uint32_t hash = sp->hash;
+    auto finish = [&](const char* how) {
+        if (Guard* g = guardOf(ped)) {
+            g->stripInFlight = false;
+            klog(0, "melee strip: %s %s", g->name.c_str(), how);
+        }
+    };
+    if (!g_api || !alive(ped) || !isGuard(ped) || weaponSet() != kWeaponMelee) {
+        if (Guard* g = guardOf(ped)) g->stripInFlight = false;
+        return;
+    }
+    if (!hash || isMeleeHash(hash) || gd::off(N_REMOVE_WEAPONS_OF_TYPE)) {
+        if (Guard* g = guardOf(ped)) g->stripInFlight = false;
+        return;
+    }
+    if (!hasWeapon(ped, hash)) {
+        // Already gone (someone else took it, or it was never carried): nothing to do.
+        if (Guard* g = guardOf(ped)) g->stripInFlight = false;
+        return;
+    }
+    const CarriedProbe baseline = probeCarried(ped);
+    int firstClass = knownGunClass(hash);
+    const int classes[2] = {firstClass ? firstClass : 3, firstClass ? (firstClass == 3 ? 2 : 3) : 2};
+    bool removedNow = false;
+    int tookClass = 0;
+    for (int ci = 0; ci < 2 && !removedNow; ++ci) {
+        const int cls = classes[ci];
+        ncallv(N_REMOVE_WEAPONS_OF_TYPE, "_REMOVE_PED_WEAPONS_OF_TYPE", ped, cls);
+        bool gone = false;
+        for (int f = 0; f < 45 && !gone; ++f) {
+            WAIT(0);
+            if (!g_api || !alive(ped)) {
+                if (Guard* g = guardOf(ped)) g->stripInFlight = false;
+                return;
+            }
+            if (!hasWeapon(ped, hash)) gone = true;
+        }
+        if (gone) {
+            removedNow = true;
+            tookClass = cls;
+            break;
+        }
+        if (Guard* g = guardOf(ped)) {
+            if (g->stripFailsHash == hash) ++g->stripFails;
+            else {
+                g->stripFailsHash = hash;
+                g->stripFails = 1;
+            }
+        }
+        if (ci == 0 && firstClass) break;  // a table class is definitive: one failed try is enough
+    }
+    if (!g_api) {
+        if (Guard* g = guardOf(ped)) g->stripInFlight = false;
+        return;
+    }
+    // Give back any melee the remove also took, and put the melee back in hand if the pick changed.
+    for (uint32_t h : baseline.melee) {
+        if (!g_api) break;
+        if (!hasWeapon(ped, h)) giveItemViaKerosene(ped, h, 1, false);
+    }
+    if (!g_api) {
+        if (Guard* g = guardOf(ped)) g->stripInFlight = false;
+        return;
+    }
+    if (removedNow) {
+        uint32_t pick = 0;
+        for (int i = 0; i < kMeleeCount; ++i)
+            if (hasWeapon(ped, kMelee[i].hash)) {
+                pick = kMelee[i].hash;
+                break;
+            }
+        if (pick) {
+            setCurrentWeapon(ped, pick);
+            ncallv(N_COMBAT_ABILITY, "SET_PED_COMBAT_ABILITY", ped, 2);
+            ncallv(N_COMBAT_RANGE, "SET_PED_COMBAT_RANGE", ped, 0);
+        }
+        if (Guard* g = guardOf(ped)) {
+            g->stripFails = 0;  // a success clears the strike for this guard
+            g->stripFailsHash = 0;
+        }
+    }
+    char buf[96];
+    if (removedNow) snprintf(buf, sizeof buf, "removed %08X (class %d)", unsigned(hash), tookClass);
+    else snprintf(buf, sizeof buf, "could not remove %08X (class %d took nothing)", unsigned(hash), classes[0]);
+    finish(buf);
+}
+
 
 int aliveCount() {
     int n = 0;
@@ -1846,6 +2035,20 @@ void regroup() {
                              unsigned(held));
                     }
                 }
+                // Take the gun off, not just out of the hand (0.1.4 field report: 35 switch-backs in 2.5 min,
+                // the same guards every few seconds). The remove waits, so it runs in a worker post_job:
+                // at most one in flight per guard, at most once per guard every ~3 s, and not again for a
+                // hash whose class took nothing twice (stripFails/stripFailsHash, cleared by a success).
+                const bool exhausted = g.stripFailsHash == held && g.stripFails >= 2;
+                if (g_api && KEROSENE_API_HAS(g_api, post_job) && !g_stripParam && !g.stripInFlight && !exhausted &&
+                    g_now - g.stripAt >= 3.0 && weaponSet() == kWeaponMelee) {
+                    StripJobParam* sp = new StripJobParam{g.ped, held};
+                    if (g_api->post_job(g_ctx, "melee strip", stripJob, sp) == KEROSENE_OK) {
+                        g.stripInFlight = true;
+                        g.stripAt = g_now;
+                        g_stripParam = sp;
+                    } else delete sp;
+                }
             }
         }
         if (g_hold || g_stationed || (g.ride.valid() && !g_foes.empty())) continue;
@@ -2431,10 +2634,26 @@ void spawnJob(void* user) {
         // it anything: the combat AI picks the best weapon it holds, so a melee it merely carries loses to a
         // gun it also carries (0.1.3). None of this may run on the tick; arming elsewhere stays off. The gives
         // and the removes wait, so re-check g_api after each of them.
-        if (weaponSet() == kWeaponMelee) removeFirearmsViaKerosene(ped);
+        int stripped = 0;
+        if (weaponSet() == kWeaponMelee) stripped = removeFirearmsViaKerosene(ped);
         if (!g_api) break;  // shut down during the remove: stop without touching g_api again
         const int given = armItemsViaKerosene(ped);
         if (!g_api) break;  // shut down during the give: stop without touching g_api again
+        if (weaponSet() == kWeaponMelee) {
+            // What is still carried decides the log line: a gun that survived the spawn-time strip usually
+            // has no body object yet, so the remove skipped it (weapons.cpp:241-245). Say so rather than
+            // loop; the on-demand strip takes it in play once it is held.
+            const CarriedProbe left = probeCarried(ped);
+            if (stripped > 0 && left.guns.empty())
+                klog(0, "spawn %d/%d: firearms removed %d (kept: %zu melee)", i + 1, n, stripped, left.melee.size());
+            else if (stripped > 0)
+                klog(0, "spawn %d/%d: firearms removed %d, %zu still carried (no body object yet?)",
+                     i + 1, n, stripped, left.guns.size());
+            else if (!left.guns.empty())
+                klog(0, "spawn %d/%d: firearms none removed, %zu still carried (no body object yet?)",
+                     i + 1, n, left.guns.size());
+            else klog(0, "spawn %d/%d: firearms none found", i + 1, n);
+        }
         if (given > 0) klog(0, "spawn %d/%d: armed (collection, %d items via kerosene)", i + 1, n, given);
         else klog(0, "spawn %d/%d: armed (collection)", i + 1, n);
         if (veh.valid() && g_ride) seat(g, veh);
@@ -2830,7 +3049,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     out->flags = 0;
     snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
-    snprintf(out->version, sizeof out->version, "0.1.4");
+    snprintf(out->version, sizeof out->version, "0.1.5");
     return KEROSENE_OK;
 }
 
@@ -2856,7 +3075,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const Keros
     loadSettings();
     buildMenus();
     api->register_tick(g_ctx, onTick, nullptr);
-    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.4",
+    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.5",
          api->kerosene_version ? api->kerosene_version : "?", api->abi_major, api->abi_minor, api->game_build);
     return KEROSENE_OK;
 }

@@ -3,6 +3,24 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.5] - 2026-12-19
+
+### Fixed
+
+- Fixed: Melee guards still drew firearms in play (35 switch-backs in 2.5 minutes
+  on the 0.1.4 build). The spawn-time strip only probed the weapon-set tables, so
+  the default-inventory guns the security models carry
+  (`F238661C` Moreland 850, `298D4E30` Duke 556, `7F0243FE` Pistol Story Version,
+  plus `5875B5DC` Klose K17) were never seen by it, and a guard's default guns may
+  have no object on the body yet at spawn, so the remove skipped them anyway
+  (`kerosene-worldapi/src/weapons.cpp:241-245`). The spawn-time strip now probes
+  the set tables **and** a known-gun table, and logs what went
+  (`spawn i/n: firearms removed N (kept: … melee)`, or that some are still
+  carried). When a Melee guard is holding something else in play, the tick now
+  also queues a worker job that takes that gun off the body by its carry class,
+  gives back any melee the remove also took, and re-equips the melee; the
+  per-second melee-hold switch-back stays as the fallback.
+
 ## [0.1.4] - 2026-12-19
 
 ### Fixed
