@@ -1423,7 +1423,9 @@ bool relationHatesPlayer(const Entity& p) {
 bool hostileToUs(const Entity& p) {
     const Entity me = playerPed();
     if (!p.valid() || same(p, me) || isGuard(p) || !alive(p)) return false;
-    if (inCombatWith(p, me) || isShooting(p) || inCombatWithSquad(p)) return true;
+    // Fighting the player or a guard. NOT isShooting: in a war every fighter fires at someone, and
+    // calling that "hostile to us" marked the whole 48-ped war as our foe every tick (0.1.6 field log).
+    if (inCombatWith(p, me) || inCombatWithSquad(p)) return true;
     return false;
 }
 
@@ -1498,9 +1500,16 @@ void endPursuit(Guard& g, const char* reason, double now, bool keepTarget = fals
         klog(0, "%s stops pursuing (%s)", g.name.c_str(), reason);
         g.pursueLogAt = now;
     }
-    const bool noCombat = reason && strstr(reason, "combat") != nullptr;
-    const bool squad = !noCombat;
-    rememberPursuit(g.pursue, g.ped, now, squad, g.pursueKind);
+    // Only chase failures go on cooldown. Everything else (ended, target down, in a vehicle, guard down,
+    // station, ...) is not a failure of this target and must not create or extend a memo: in a war the
+    // old always-remember rule put every target on a squad 30-90 s cooldown the moment it fired a shot
+    // (0.1.6 field log: 51 "(ended)" stops, 6 "cooling down (89 s left)" lines).
+    const bool chaseFailure = reason && (!strcmp(reason, "stalled") || !strcmp(reason, "timed out") ||
+                                        !strcmp(reason, "out of range"));
+    if (chaseFailure) {
+        const bool noCombat = strstr(reason, "combat") != nullptr;
+        rememberPursuit(g.pursue, g.ped, now, !noCombat, g.pursueKind);
+    }
     g.pursueActive = false;
     g.pursue = Entity{};
     if (!keepTarget) g.target = Entity{};
@@ -1528,7 +1537,7 @@ void collectCands(vector<Cand>& out) {
     const float radius = g_gangRadius;
     const Vector3 c = coords(me);
     vector<Entity> peds;
-    nearbyPeds(radius, 24, peds);
+    nearbyPeds(radius, 64, peds);  // a war is 48 fighters plus guards and ambient; 24 missed most of it
     auto add = [&](const Entity& p) {
         if (int(out.size()) >= kMax) return;
         if (!p.valid() || same(p, me) || isGuard(p) || !alive(p) || isDown(p)) return;
@@ -1588,7 +1597,8 @@ bool beginPursuit(Guard& g, const Cand& c, double now) {
 void provokeTarget(const Entity& p, const Entity& guard, double now) {
     registerTarget(guard, p);
     taskFight(p, guard);
-    markFoe(p, now, true, true, true);
+    // Not direct: a pursued target must never count as preempting its own pursuit (see think()).
+    markFoe(p, now, true, true, false);
 }
 
 void timelineFollow(Guard& g, const Entity& target, float behind, double now);
@@ -1617,7 +1627,10 @@ void updatePursuit(Guard& g, bool preempting, double now, const Vector3& here, f
     if (g.pursueHp > 0 && hp < g.pursueHp - 1) g.pursueHurtAt = now;
     g.pursueHp = hp;
     const bool engaged = inCombatWith(p, g.ped) || isShooting(p) || now - g.pursueHurtAt < 2.0;
-    const float engageRange = meleeFighter(g.ped) ? 2.5f : float(kGangCombatRange);
+    // Every fighter engages inside kGangCombatRange: melee guards included. The phase-1 follow had to
+    // close to 2.5 m within kPursueStall, and a moving war fighter never let it - "stalled" at 6-11 m,
+    // every time (0.1.6 field log). Inside 20 m the game's combat AI closes the last metres itself.
+    const float engageRange = float(kGangCombatRange);
     if (gd <= engageRange || engaged) {
         g.pursuePhase = 2;
         if (!same(g.target, p) || now - g.pursueFightAt > kPursueNoCombatAfter ||
@@ -2119,11 +2132,12 @@ void scanFoes(double now) {
         for (const Entity& p : nearby) {
             if (same(p, me) || isGuard(p) || !alive(p)) continue;
             if (ncall<bool>(N_GROUP_MEMBER, "IS_PED_GROUP_MEMBER", p, me, 0)) continue;
-            const bool attacks = inCombatWith(p, me) || isShooting(p);
+            const bool attacks = inCombatWith(p, me);
             const bool fightsUs = inCombatWithSquad(p);
             if (!attacks && !fightsUs) continue;
-            const bool aimedAtYou = attacks && same(currentTarget(p), me);
-            markFoe(p, now, false, true, aimedAtYou || attacks);
+            // Not currentTarget(p): GET_CURRENT_TARGET_FOR_PED crashed Kerosene on this game build (12/15),
+            // and direct == attacks was all it ever decided. A ped shooting at someone else is not ours.
+            markFoe(p, now, false, true, attacks);
         }
     }
     // prune
@@ -2335,33 +2349,49 @@ void think(double now) {
             }
         }
 
-        const bool preempting = g.target.valid() && isFoe(g.target) &&
-                                (!g_hostilePursue || !(g.pursueActive && same(g.pursue, g.target)) ||
-                                 isDirectFoe(g.target));
+        // A guard's own pursued target never preempts its pursuit, even when it fires (0.1.6 field log:
+        // every pursued gang fighter became "hostile" the moment it shot, ending all 7 pursuits).
+        const bool pursuingOwn = g.pursueActive && g.target.valid() && same(g.pursue, g.target);
+        const bool preempting = g.target.valid() && isFoe(g.target) && !pursuingOwn;
         if (g.pursueActive) {
             updatePursuit(g, preempting, now, here, radius, riding, gv);
             if (g.pursueActive) continue;
         }
-        if (!preempting && g_foes.empty() && !riding && !gv.valid() && pursuingCount() < g_gangPoint) {
-            for (const Cand& c : cands) {
-                if (g.pursueActive) break;
-                if (!alive(c.ped)) continue;
-                if (!hasWeaponForFight(g.ped)) {
-                    if (now - g.unarmedLogAt > 30.0) {
-                        klog(1, "%s has no weapon for pursuit: arming", g.name.c_str());
-                        g.unarmedLogAt = now;
-                    }
-                    armAllAsync("pursuit");
-                    break;
+        if (!preempting && !g.target.valid() && !riding && !gv.valid() && pursuingCount() < g_gangPoint) {
+            if (!hasWeaponForFight(g.ped)) {
+                if (now - g.unarmedLogAt > 30.0) {
+                    klog(1, "%s has no weapon for pursuit: arming", g.name.c_str());
+                    g.unarmedLogAt = now;
                 }
-                if (beginPursuit(g, c, now)) {
+                armAllAsync("pursuit");
+            } else {
+                // One guard per target when targets are available: the candidate list is kind-then-
+                // distance sorted, so every guard in the same tick would otherwise mob the nearest one.
+                auto beginOne = [&](const Cand& c) -> bool {
+                    if (!alive(c.ped)) return false;
+                    if (!beginPursuit(g, c, now)) return false;
                     Entity p = g.pursue;
                     const float gd = dist(coords(g.ped), coords(p));
                     g.target = p;
                     g.taskedAt = 0;
                     g.pursueLastDist = gd;
                     timelineFollow(g, p, meleeFighter(g.ped) ? 0.5f : 1.5f, now);
+                    return true;
+                };
+                for (const Cand& c : cands) {
+                    if (g.pursueActive) break;
+                    bool taken = false;
+                    for (const Guard& o : g_guards)
+                        if (!same(o.ped, g.ped) && o.pursueActive && o.pursue.valid() && same(o.pursue, c.ped)) {
+                            taken = true;
+                            break;
+                        }
+                    if (!taken) beginOne(c);
                 }
+                if (!g.pursueActive)
+                    for (const Cand& c : cands) {
+                        if (beginOne(c)) break;
+                    }
             }
             if (g.pursueActive) continue;
         }
@@ -3014,7 +3044,7 @@ void buildMenus() {
 
     g_api->add_toggle(g_ctx, g_targets, "Auto-attack Hostiles", "Add peds hostile to you to the foe list automatically.",
                       g_espAssault ? 1 : 0, [](void*, int32_t v) { g_espAssault = v != 0; saveSettings(); }, nullptr);
-    g_api->add_toggle(g_ctx, g_targets, "Pursue Hostiles", "Chase peds fighting or shooting you.", g_hostilePursue ? 1 : 0,
+    g_api->add_toggle(g_ctx, g_targets, "Pursue Hostiles", "Chase peds fighting you or your guards.", g_hostilePursue ? 1 : 0,
                       [](void*, int32_t v) { g_hostilePursue = v != 0; saveSettings(); }, nullptr);
     g_api->add_toggle(g_ctx, g_targets, "Pursue Gang Peds", "Chase peds whose group hates you (see README).", g_gangPursue ? 1 : 0,
                       [](void*, int32_t v) { g_gangPursue = v != 0; saveSettings(); }, nullptr);
@@ -3091,7 +3121,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     out->flags = 0;
     snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
-    snprintf(out->version, sizeof out->version, "0.1.6");
+    snprintf(out->version, sizeof out->version, "0.1.7");
     return KEROSENE_OK;
 }
 
@@ -3117,7 +3147,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const Keros
     loadSettings();
     buildMenus();
     api->register_tick(g_ctx, onTick, nullptr);
-    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.6",
+    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.7",
          api->kerosene_version ? api->kerosene_version : "?", api->abi_major, api->abi_minor, api->game_build);
     return KEROSENE_OK;
 }

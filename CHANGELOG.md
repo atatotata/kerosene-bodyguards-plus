@@ -3,6 +3,24 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.7] - 2026-12-19
+
+### Fixed
+
+- Fixed: during a war between warring gang factions the guards barely pursued
+  anyone - every pursuit ended within a few seconds (`(ended)`), new pursuits
+  rarely started, and melee guards "stalled" 6-11 m from their target.
+  `IS_PED_SHOOTING` was treated as hostility, so in a war every firing fighter
+  was marked a direct foe, a pursued target preempted its own pursuit the
+  moment it fired, and every stop (even "target down") put the target on a
+  squad 30-90 s cooldown. A guard's own pursued target now never preempts,
+  hostility is fighting the player or a guard, the defend scan no longer calls
+  `GET_CURRENT_TARGET_FOR_PED`, cooldowns are only created for chase failures
+  (stalled / timed out / out of range), pursuits can start while foes are
+  present, melee guards engage inside the usual 20 m combat range, the
+  candidate scan covers 64 nearby peds, and guards spread over distinct
+  targets instead of mobbing the nearest one.
+
 ## [0.1.6] - 2026-12-19
 
 ### Fixed
