@@ -3,6 +3,22 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.1.6] - 2026-12-19
+
+### Fixed
+
+- Fixed: mortally wounded guards spontaneously got back up and resumed fighting.
+  The addon counted a guard down only at health ≤ 20 or ragdoll, so a ped in the
+  state's bleed-out/writhe kept being re-tasked (fight/follow/climb/teleport)
+  every tick, and every task cancelled the bleed-out animation. Guards are now
+  detected down also when `IS_PED_FATALLY_INJURED` or `IS_PED_IN_WRITHE` holds,
+  and a mortally wounded guard is told nothing until it dies: the tick, the
+  regroup pass, the station enter/exit tasking, arming, health resets, the
+  reclaim reset, and the melee strip all skip it, and `clearTasks` is never
+  called on it. The wound is logged once per guard
+  (`wounded: … mortally wounded (hp …), standing down until death`); the death
+  path is unchanged.
+
 ## [0.1.5] - 2026-12-19
 
 ### Fixed

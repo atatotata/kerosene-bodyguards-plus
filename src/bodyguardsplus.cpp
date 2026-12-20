@@ -243,6 +243,8 @@ enum : uint64_t {
     N_IS_PED = 0xD225B15A307E896Eull,
     N_IS_PLAYER = 0x73934974EDACB3CBull,
     N_RAGDOLL = 0xA7E3A4AAB81B1688ull,
+    N_FATALLY_INJURED = 0xA912A57F27C6BAF8ull,  // IS_PED_FATALLY_INJURED: bleeding out, will die at 0 hp
+    N_IN_WRITHE = 0xD91829BF21492ADEull,        // IS_PED_IN_WRITHE: the writhe/bleed-out state itself
     N_FALLING = 0x0E3B205C046D5EFDull,
     N_REL_BETWEEN = 0xF1508EDE145A52C5ull,
     N_IS_DEAD = 0x18AFB44582A4E077ull,
@@ -739,6 +741,8 @@ const KnownGun kKnownGuns[] = {
 };
 const int kKnownGunCount = int(sizeof kKnownGuns / sizeof kKnownGuns[0]);
 
+bool mortallyWounded(const Entity& p);  // defined below isDown; stripJob (below) gates on it
+
 int knownGunClass(uint32_t h) {
     for (int i = 0; i < kKnownGunCount; ++i)
         if (kKnownGuns[i].hash == h) return kKnownGuns[i].cls;
@@ -957,6 +961,7 @@ struct Guard {
     bool meleeLogged = false;
     double meleeHoldAt = 0;
     uint32_t meleeHoldLoggedFor = 0;
+    bool woundedLogged = false;  // one "wounded" line per wound; reset when no longer wounded or on death
     double stripAt = 0;            // last on-demand strip queued for this guard (throttle)
     bool stripInFlight = false;    // one strip job at a time per guard
     uint32_t stripFailsHash = 0;   // a hash whose class took nothing twice: stop trying it for this guard
@@ -1056,7 +1061,7 @@ void stripJob(void* user) {
             klog(0, "melee strip: %s %s", g->name.c_str(), how);
         }
     };
-    if (!g_api || !alive(ped) || !isGuard(ped) || weaponSet() != kWeaponMelee) {
+    if (!g_api || !alive(ped) || !isGuard(ped) || weaponSet() != kWeaponMelee || mortallyWounded(ped)) {
         if (Guard* g = guardOf(ped)) g->stripInFlight = false;
         return;
     }
@@ -1080,7 +1085,7 @@ void stripJob(void* user) {
         bool gone = false;
         for (int f = 0; f < 45 && !gone; ++f) {
             WAIT(0);
-            if (!g_api || !alive(ped)) {
+            if (!g_api || !alive(ped) || mortallyWounded(ped)) {
                 if (Guard* g = guardOf(ped)) g->stripInFlight = false;
                 return;
             }
@@ -1100,7 +1105,7 @@ void stripJob(void* user) {
         }
         if (ci == 0 && firstClass) break;  // a table class is definitive: one failed try is enough
     }
-    if (!g_api) {
+    if (!g_api || !alive(ped) || mortallyWounded(ped)) {
         if (Guard* g = guardOf(ped)) g->stripInFlight = false;
         return;
     }
@@ -1109,7 +1114,7 @@ void stripJob(void* user) {
         if (!g_api) break;
         if (!hasWeapon(ped, h)) giveItemViaKerosene(ped, h, 1, false);
     }
-    if (!g_api) {
+    if (!g_api || !alive(ped) || mortallyWounded(ped)) {
         if (Guard* g = guardOf(ped)) g->stripInFlight = false;
         return;
     }
@@ -1181,12 +1186,28 @@ Entity currentTarget(const Entity& p) { return ncall<Entity>(N_CUR_TARGET, "GET_
 bool inCombatWith(const Entity& p, const Entity& q) { return ncall<bool>(N_IN_COMBAT, "IS_PED_IN_COMBAT", p, q); }
 bool isShooting(const Entity& p) { return ncall<bool>(N_IS_SHOOTING, "IS_PED_SHOOTING", p); }
 bool isFacing(const Entity& p, const Entity& q) { return ncall<bool>(N_FACING, "IS_PED_FACING_PED", p, q); }
+bool mortallyWounded(const Entity& p);  // defined below isDown; also declared early (near the other
+                                        // forwards) for stripJob, which runs before this text
+
 bool isRagdoll(const Entity& p) { return ncall<bool>(N_RAGDOLL, "IS_PED_RAGDOLL", p); }
 bool isFalling(const Entity& p) { return ncall<bool>(N_FALLING, "IS_PED_FALLING", p); }
 bool isDown(const Entity& p) {
     if (!alive(p)) return true;
     if (health(p) <= 20) return true;
+    if (mortallyWounded(p)) return true;
     return isRagdoll(p) && health(p) <= 100;
+}
+
+// A ped that is fatally injured or writhing is bleeding out: the game will put it at 0 health on its own,
+// but every task we issue stands it back up out of the animation (field report: mortally wounded guards
+// spontaneously get back up and resume fighting). So a mortally wounded guard gets told nothing until it
+// dies: think/regroup/arm/station/health work all skip it (see those sites), and clearTasks is never
+// called on it. Dead peds are not wounded here (alive() already excludes them, so the death path is
+// unchanged).
+bool mortallyWounded(const Entity& p) {
+    return alive(p) &&
+           (ncall<bool>(N_FATALLY_INJURED, "IS_PED_FATALLY_INJURED", p) ||
+            ncall<bool>(N_IN_WRITHE, "IS_PED_IN_WRITHE", p));
 }
 
 void setEntityHealth(const Entity& p, int hp) {
@@ -1248,7 +1269,7 @@ void applyClimbAll() {
 
 void applyHealth() {
     for (Guard& g : g_guards)
-        if (alive(g.ped)) {
+        if (alive(g.ped) && !mortallyWounded(g.ped)) {  // healing a bleeding-out guard would stand it up
             setEntityHealth(g.ped, maxHealth());
             brace(g.ped);
         }
@@ -1790,6 +1811,7 @@ void enterStation(double now) {
     int patrolled = 0;
     for (Guard& g : g_guards) {
         if (g.deadAt != 0 || !alive(g.ped)) continue;
+        if (mortallyWounded(g.ped)) { g.woundedLogged = false; continue; }  // leave it bleeding out
         endPursuit(g, "station", now);
         ncallv(N_LEAVE_GROUP, "REMOVE_PED_FROM_GROUP", g.ped);
         clearTasks(g.ped, true);
@@ -1820,14 +1842,14 @@ void exitStation(const char* why, double now) {
     for (Guard& g : g_guards) {
         g.station = 0;
         g.wpSlot = -1;
-        if (g.deadAt == 0 && alive(g.ped)) {
+        if (g.deadAt == 0 && alive(g.ped) && !mortallyWounded(g.ped)) {
             endPursuit(g, "station ended", now);
             g.target = Entity{};
             g.regrouping = g.stepping = false;
             clearTasks(g.ped, false);
             taskFollow(g.ped, playerPed(), slotOffset(slot), 2.f);
             g.taskedAt = g.leashAt = now;
-        }
+        } else if (g.deadAt == 0 && alive(g.ped)) g.woundedLogged = false;  // bleeding out: reset for the death path
         ++slot;
     }
     g_stationed = false;
@@ -1994,6 +2016,9 @@ void regroup() {
     const Entity me = playerPed();
     for (Guard& g : g_guards) {
         if (g.deadAt != 0 || !alive(g.ped)) continue;
+        // Mortally wounded: nothing at all this pass (harden/makeOurs/member/brace/arm/melee/strip would
+        // all cancel the bleed-out). think() logs the wound once; regroup runs on the same tick cadence.
+        if (mortallyWounded(g.ped)) continue;
         if (g_foes.empty()) harden(g.ped);
         makeOurs(g.ped);
         if (g_now - g.climbApplyAt > 0.5) {
@@ -2216,6 +2241,17 @@ void think(double now) {
     for (Guard& g : g_guards) {
         const int mySlot = slot++;
         if (g.deadAt != 0 || !alive(g.ped)) continue;
+        // Mortally wounded (bleeding out): tell it nothing until it dies. Every task below (clearTasks,
+        // fight, follow, climb, catch-up teleport, vehicle/station work, target registration) would cancel
+        // the game's bleed-out and stand the ped up, so skip the guard entirely. Log once per wound.
+        if (mortallyWounded(g.ped)) {
+            if (!g.woundedLogged) {
+                g.woundedLogged = true;
+                klog(0, "wounded: %s mortally wounded (hp %d), standing down until death", g.name.c_str(), health(g.ped));
+            }
+            continue;
+        }
+        g.woundedLogged = false;  // no longer wounded: a later wound logs again
         const Entity gv = ncall<Entity>(N_VEH_USING, "GET_VEHICLE_PED_IS_USING", g.ped, 0);
         const Vector3 at = coords(g.ped);
 
@@ -2450,10 +2486,16 @@ void loadState() {
         g.ped = e;
         g.name = fmt("Bodyguard %d", int(g_guards.size()) + 1);
         makeOurs(e);
-        harden(e);
-        brace(e);
-        setEntityHealth(e, maxHealth());
-        applyClimb(e);
+        if (mortallyWounded(e)) {
+            // Adopt the ped without healing it: resetting its health would cancel the bleed-out.
+            g.woundedLogged = true;
+            klog(0, "reclaimed %s already mortally wounded (hp %d), left to bleed out", g.name.c_str(), health(e));
+        } else {
+            harden(e);
+            brace(e);
+            setEntityHealth(e, maxHealth());
+            applyClimb(e);
+        }
         g_guards.push_back(g);
     }
     if (!g_guards.empty()) {
@@ -2698,9 +2740,9 @@ void dismissAll() {
 void armJob(void*) {
     vector<Entity> handles;
     for (const Guard& g : g_guards)
-        if (alive(g.ped)) handles.push_back(g.ped);
+        if (alive(g.ped) && !mortallyWounded(g.ped)) handles.push_back(g.ped);
     for (const Entity& e : handles)
-        if (isPed(e) && alive(e)) armNow(e);
+        if (isPed(e) && alive(e) && !mortallyWounded(e)) armNow(e);
 }
 
 void armAllAsync(const char* why) {
@@ -3049,7 +3091,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     out->flags = 0;
     snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
-    snprintf(out->version, sizeof out->version, "0.1.5");
+    snprintf(out->version, sizeof out->version, "0.1.6");
     return KEROSENE_OK;
 }
 
@@ -3075,7 +3117,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const Keros
     loadSettings();
     buildMenus();
     api->register_tick(g_ctx, onTick, nullptr);
-    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.5",
+    klog(0, "Bodyguards+ %s ready (Kerosene %s, ABI %u.%u, game %u)", "0.1.6",
          api->kerosene_version ? api->kerosene_version : "?", api->abi_major, api->abi_minor, api->game_build);
     return KEROSENE_OK;
 }
