@@ -4,7 +4,7 @@ Bodyguards+ is a standalone bodyguard squad addon for **stock Kerosene v0.13.1-a
 its own guards, and it is a Kerosene addon (addon ABI 1.2, no World API). It does not patch or hook core Kerosene, so
 it keeps working across new alphas as long as the addon API does.
 
-> **Untested pre-release.** This is v0.1.7 and has not been tested in game yet. It may crash, misbehave, or fail to
+> **Untested pre-release.** This is v0.1.8 and has not been tested in game yet. It may crash, misbehave, or fail to
 > spawn guards. Back up your Kerosene and save setup first, keep `mods\ViceHook.log` open, and expect to use the
 > Diagnostics kill switch. Treat it as a preview, not a finished feature.
 
@@ -20,7 +20,7 @@ it keeps working across new alphas as long as the addon API does.
 ## Install
 
 1. Make sure stock Kerosene 0.13.1 or later is installed and working.
-2. Unzip `kerosene-bodyguards-plus-v0.1.7.zip` **into the game folder**, so that the files land as:
+2. Unzip `kerosene-bodyguards-plus-v0.1.8.zip` **into the game folder**, so that the files land as:
    - `mods\BodyguardsPlus.asi`
    - (the addon writes its own data under `mods\Kerosene\addons\io.github.atatotata.bodyguardsplus\`)
 3. Start the game. The addon's data folder (`settings.ini`, `state.ini`) is created on first run.
@@ -59,6 +59,12 @@ aimed, follow, hold, bring, dismiss) and links to the detail pages after them.
   thrash. On a Kerosene whose `ped_give_weapon` accepts this addon's spawned guards (the World-API fork), newly
   hired guards also get their melee items (the first equipped) and any gun-set items the collection left missing,
   given inside the spawn job through Kerosene; see Limits.
+- **Down state** - a living guard observed down (health at or below a quarter of its configured maximum, never above
+  100, or ragdolled with at most 100 health) is latched as standing down and gets no tasks, no `clearTasks`, no
+  regroup, station, arm, health or strip work until it dies or is back at full health and not ragdolled (a fresh
+  reclaim or reload heals it to full; the latch is also cleared on death, with the usual `Bodyguard down` notice).
+  The log line is `wounded: <name> down (hp N), standing down until death`, once per latch. 0.1.8 removed the two
+  bleed-out status natives 0.1.6 used: they faulted in this game build.
 - **Your Guards** - live health and distance for every slot.
 - **Diagnostics** - state dump, arm, rearm (see the Melee limit below), native kill switch, and a native-fault reset.
 
@@ -123,7 +129,7 @@ hook or modify core Kerosene, so disabling it leaves core untouched.
 
 ## Troubleshooting
 
-- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.7 ready (Kerosene <ver>, ABI 1.2, game
+- Open **`mods\ViceHook.log`**. On load the addon logs `Bodyguards+ 0.1.8 ready (Kerosene <ver>, ABI 1.2, game
   <build>)`. If that line is missing, the addon did not load: check the ABI, that Kerosene is 0.13.1 or later,
   and that the `.asi` is directly in `mods\`.
 - If the game crashes or a native faults, the addon's per-call SEH guard counts the fault and the Diagnostics
@@ -140,8 +146,8 @@ You need Visual Studio with the C++ desktop workload (x64 tools) and the Windows
   `third_party\vicehook\`, both copied from stock Kerosene 0.13.1. No external paths are needed.
 - Override with environment variables if you keep your own copies: `KEROSENE_INCLUDE` (a folder containing
   `kerosene_addon.h`) and `VICEHOOK_SDK` (a folder containing `inc\natives.h` and `ViceHook.def` or `ViceHook.lib`).
-- `package.ps1` runs `build.bat`, assembles `dist\kerosene-bodyguards-plus-v0.1.7.zip`, prints its SHA-256 and writes
-  `dist\kerosene-bodyguards-plus-v0.1.7.zip.sha256`.
+- `package.ps1` runs `build.bat`, assembles `dist\kerosene-bodyguards-plus-v0.1.8.zip`, prints its SHA-256 and writes
+  `dist\kerosene-bodyguards-plus-v0.1.8.zip.sha256`.
 
 The build can run on a clean machine because the SDK headers are vendored. It still needs a real Visual Studio C++
 toolchain; the GitHub-hosted `windows-latest` runner has one, but no CI workflow is shipped with this pre-release.
