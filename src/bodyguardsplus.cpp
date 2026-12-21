@@ -959,8 +959,12 @@ struct Guard {
     bool meleeLogged = false;
     double meleeHoldAt = 0;
     uint32_t meleeHoldLoggedFor = 0;
-    bool standDown = false;     // latched: observed down; no tasking/regroup/arm/health work until death or healthy again
-    bool woundedLogged = false;  // one "wounded" line per latch; cleared when the latch clears or on death
+    // Down state (0.1.8). Latched while the guard looks down; no tasking/regroup/arm/health work until it
+    // dies or the latch clears (recovery rule in think()'s guard health loop).
+    bool standDown = false;
+    int standDownHp = 0;          // health last seen while latched (a drop restarts the stability timer)
+    double standDownDropAt = 0;   // last time health dropped while latched
+    int standDownClearedHp = 0;   // hp at which a stable latch was cleared: low health alone re-latches only below it
     double stripAt = 0;            // last on-demand strip queued for this guard (throttle)
     bool stripInFlight = false;    // one strip job at a time per guard
     uint32_t stripFailsHash = 0;   // a hash whose class took nothing twice: stop trying it for this guard
@@ -1047,6 +1051,9 @@ bool guardStandDown(const Entity& p) {
     const Guard* g = guardOf(p);
     return (g && g->standDown) || guardDownNow(p);
 }
+// A latched guard whose health has not dropped for this long, and that is not ragdolled, is not bleeding
+// out: the latch clears (think(), guard health loop) and normal work resumes.
+constexpr double kStandDownStable = 4.5;
 
 // -----------------------------------------------------------------------------------------------------------
 // on-demand melee strip (worker fiber): a Melee guard still holding a firearm H in play loses it here.
@@ -1219,7 +1226,7 @@ bool isDown(const Entity& p) {
 // isDown is for targets and candidates (health / ragdoll only since 0.1.8; the two bleed-out status natives
 // are gone). Guards have their own latched down state: Guard::standDown, set from guardDownNow() and maintained in
 // think()'s guard health loop. A standing-down guard gets no tasking, no clearTasks, no regroup, station,
-// arm, health or strip work until it dies or is clearly healthy again (see those sites).
+// arm, health or strip work until it dies or the latch clears (see think()'s guard health loop).
 
 void setEntityHealth(const Entity& p, int hp) {
     ncallv(N_SET_MAX_HEALTH, "SET_PED_MAX_HEALTH", p, hp);
@@ -2231,7 +2238,7 @@ void think(double now) {
         if (g.deadAt == 0 && !alive(g.ped)) {
             g.deadAt = now;
             g.standDown = false;
-            g.woundedLogged = false;
+            g.standDownClearedHp = 0;
             if (g.pursueActive) endPursuit(g, "guard down", now);
             knote("Bodyguard down (%d left)", aliveCount());
             saveState();
@@ -2239,21 +2246,57 @@ void think(double now) {
         // Down state (latched). A living guard observed down (guardDownNow: critically low health, or
         // ragdolled with low health) stands down: it gets no tasking, no clearTasks, no regroup, station,
         // arm, health or strip work, so the game's bleed-out is left alone (0.1.6 field report: a mortally
-        // wounded guard re-tasked every tick got back up and resumed fighting). The latch is cleared only
-        // when the guard dies (deadAt path, above) or is clearly healthy again: health back at the
-        // configured maximum and not ragdolled (a fresh reclaim or a reload heals to full).
+        // wounded guard re-tasked every tick got back up and resumed fighting).
+        // Recovery, so a guard that is merely hurt cannot stay latched forever:
+        //   - the latch clears on death (deadAt path above), or
+        //   - when the guard is back at its configured maximum health and not ragdolled, or
+        //   - when it is not ragdolled and its health has not dropped for kStandDownStable (4.5 s): it is
+        //     stable (or rising), not bleeding out. Normal think()/regroup() work resumes next tick.
+        // Nothing here heals: a guard still below its maximum after a stability clear keeps that health
+        // until the player heals it (Toughness change -> applyHealth) or it is reclaimed the normal way.
+        // loadState adopts a down guard without healing it, so a reclaim does not clear the latch either;
+        // a guard that bled out keeps losing health or stays ragdolled, so it stays latched until it dies.
+        // Re-latch guard: after a stability clear at hp H (standDownClearedHp = H) low health alone
+        // re-latches only when health drops below H, so a stable hurt guard does not latch again every
+        // tick; the cleared level resets once health is back above the down threshold, so a new wound
+        // latches as usual.
         if (g.deadAt == 0 && alive(g.ped)) {
+            const int hp = health(g.ped);
+            const bool ragdolled = isRagdoll(g.ped);
             if (g.standDown) {
-                if (health(g.ped) >= maxHealth() && !isRagdoll(g.ped)) {
-                    g.standDown = false;
-                    g.woundedLogged = false;
-                    klog(0, "wounded: %s back to full health (hp %d), standing down cleared", g.name.c_str(), health(g.ped));
+                if (hp < g.standDownHp) {
+                    g.standDownHp = hp;
+                    g.standDownDropAt = now;
                 }
-            } else if (guardDownNow(g.ped)) {
-                g.standDown = true;
-                g.woundedLogged = true;
-                klog(0, "wounded: %s down (hp %d), standing down until death", g.name.c_str(), health(g.ped));
-                if (g.pursueActive) endPursuit(g, "guard down", now);
+                const bool healed = hp >= maxHealth() && !ragdolled;
+                const bool stable = !ragdolled && now - g.standDownDropAt >= kStandDownStable;
+                if (healed || stable) {
+                    g.standDown = false;
+                    if (healed) {
+                        g.standDownClearedHp = 0;
+                        klog(0, "wounded: %s back to full health (hp %d), standing down cleared", g.name.c_str(), hp);
+                    } else {
+                        g.standDownClearedHp = hp;
+                        klog(0, "wounded: %s not bleeding out (hp %d stable), standing down cleared", g.name.c_str(), hp);
+                    }
+                }
+            } else {
+                if (g.standDownClearedHp > 0 && hp > guardDownHp()) g.standDownClearedHp = 0;
+                const bool down = hp <= guardDownHp() || (ragdolled && hp <= 100);
+                if (down && (g.standDownClearedHp == 0 || hp < g.standDownClearedHp)) {
+                    g.standDown = true;
+                    g.standDownHp = hp;
+                    g.standDownDropAt = now;
+                    klog(0, "wounded: %s down (hp %d), standing down until death", g.name.c_str(), hp);
+                    // Drop whatever the guard was doing: no stale target, regroup, step-aside or station
+                    // assignment survives the latch (think() and regroup() skip the guard from here on).
+                    if (g.pursueActive) endPursuit(g, "guard down", now);
+                    g.target = Entity{};
+                    g.regrouping = g.stepping = false;
+                    g.lastDist = 0;
+                    g.station = 0;
+                    g.wpSlot = -1;
+                }
             }
         }
         if (g.deadAt != 0 && now - g.deadAt > 10.0) {
@@ -2289,8 +2332,9 @@ void think(double now) {
     for (Guard& g : g_guards) {
         const int mySlot = slot++;
         if (g.deadAt != 0 || !alive(g.ped)) continue;
-        // Standing down (latched in the guard health loop above): tell it nothing until it dies or is
-        // clearly healthy again. Every task below (clearTasks, fight, follow, climb, catch-up teleport,
+        // Standing down (latched in the guard health loop above): tell it nothing until it dies or the latch
+        // clears (full health and not ragdolled, or health holding steady while not ragdolled for 4.5 s).
+        // Every task below (clearTasks, fight, follow, climb, catch-up teleport,
         // vehicle/station work, target registration) would cancel the bleed-out and stand the ped up,
         // so skip the guard entirely; regroup() skips it too.
         if (g.standDown) continue;
@@ -2546,9 +2590,12 @@ void loadState() {
         makeOurs(e);
         if (guardDownNow(e)) {
             // Adopt the ped without harden/brace/healing: resetting its health or tasking it would cancel
-            // the bleed-out. It stands down until it dies or is clearly healthy again (see think()).
+            // the bleed-out. It stands down until it dies, its health holds steady for kStandDownStable
+            // not ragdolled, or a heal brings it back to full health (see think()). This does not heal it,
+            // so a reclaim does not clear the latch.
             g.standDown = true;
-            g.woundedLogged = true;
+            g.standDownHp = health(e);
+            g.standDownDropAt = g_now;
             klog(0, "reclaimed %s already down (hp %d), standing down until death", g.name.c_str(), health(e));
         } else {
             harden(e);

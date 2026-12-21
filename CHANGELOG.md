@@ -14,8 +14,13 @@ All notable changes to this project are documented here. The format is based on
   is observed down at health ≤ a quarter of its configured maximum (never above 100), or ragdolled with
   health ≤ 100, and is latched as standing down once (`wounded: <name> down (hp N), standing down until
   death`). A standing-down guard gets no tasks, no `clearTasks`, no regroup, station, arm, health or strip
-  work until it dies or is back at full health and not ragdolled. `isDown()` (targets and candidates) is back
-  to health ≤ 20 or ragdoll with health ≤ 100.
+  work. The latch clears on death, when the guard is back at full health and not ragdolled, or when it is not
+  ragdolled and its health has not dropped for 4.5 s (`wounded: <name> not bleeding out (hp N stable),
+  standing down cleared`); the addon never heals a standing-down guard and a reclaim from `state.ini` adopts
+  it without healing it. After a stability clear at hp H, low health alone latches again only if health drops
+  below H (reset once health is back above the down threshold), so a stable hurt guard is not latched every
+  tick. Latching also drops the guard's target, regroup/step-aside flags and station assignment.
+  `isDown()` (targets and candidates) is back to health ≤ 20 or ragdoll with health ≤ 100.
 
 ## [0.1.7] - 2026-12-19
 

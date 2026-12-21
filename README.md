@@ -61,10 +61,16 @@ aimed, follow, hold, bring, dismiss) and links to the detail pages after them.
   given inside the spawn job through Kerosene; see Limits.
 - **Down state** - a living guard observed down (health at or below a quarter of its configured maximum, never above
   100, or ragdolled with at most 100 health) is latched as standing down and gets no tasks, no `clearTasks`, no
-  regroup, station, arm, health or strip work until it dies or is back at full health and not ragdolled (a fresh
-  reclaim or reload heals it to full; the latch is also cleared on death, with the usual `Bodyguard down` notice).
-  The log line is `wounded: <name> down (hp N), standing down until death`, once per latch. 0.1.8 removed the two
-  bleed-out status natives 0.1.6 used: they faulted in this game build.
+  regroup, station, arm, health or strip work: the latch log is `wounded: <name> down (hp N), standing down until
+  death`, once per latch. The latch clears on death (with the usual `Bodyguard down` notice), when the guard is
+  back at its configured maximum health and not ragdolled, or when it is not ragdolled and its health has not
+  dropped for about 4.5 s (`wounded: <name> not bleeding out (hp N stable), standing down cleared`) — a guard
+  that is only hurt resumes follow/arm/harden on the next tick. Nothing heals a standing-down guard: later heals
+  from the addon skip it, and reclaiming a down guard from `state.ini` adopts it without healing it. After a
+  stability clear at hp H, low health alone latches again only if health drops below H (the cleared level resets
+  once health is back above the down threshold), so a stable hurt guard does not latch again every tick; a guard
+  that keeps losing health or stays ragdolled stays latched until it dies. 0.1.8 removed the two bleed-out status
+  natives 0.1.6 used: they faulted in this game build.
 - **Your Guards** - live health and distance for every slot.
 - **Diagnostics** - state dump, arm, rearm (see the Melee limit below), native kill switch, and a native-fault reset.
 
