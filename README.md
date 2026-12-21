@@ -1,3 +1,5 @@
+> **Moved:** development continues in the consolidated monorepo [atatotata/kerosene-addons](https://github.com/atatotata/kerosene-addons) under `addons/bodyguards-plus/`. This repository is archived; it is kept so existing releases and links keep working.
+
 # Bodyguards+
 
 Bodyguards+ is a standalone bodyguard squad addon for **stock Kerosene v0.13.1-alpha**. It hires, tasks and persists
