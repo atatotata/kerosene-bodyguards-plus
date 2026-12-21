@@ -3,6 +3,32 @@
 All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Re-vendored for Kerosene **v0.14.2-alpha** (upstream `0d799f4`; no version
+  bump, still 0.1.7):
+  - `include/kerosene_addon.h` from the World-API fork `feature/world-api-0.14.2`
+    (commit `212cf01`, SHA-256 `C46C112F...5122E`): stock ABI 1.3 fields first
+    (byte-identical 98-field stock prefix), then the fork's World API tail;
+    fork ABI minor 6. All World-API calls (`ped_give_weapon`, `ped_info`) stay
+    behind `KEROSENE_API_HAS`, so they are absent on stock hosts.
+  - `third_party/vicehook/` from upstream tag `v0.14.2-alpha` `sdk/vicehook/`
+    (ViceHook 0.28.1, adds `VERSION`; `ViceHook.lib` is regenerated from
+    `ViceHook.def` by `build.bat`).
+- `kerosene_addon_info` now reports the lowest ABI minor the addon actually needs,
+  **1.2** (stock `spawn_ped` / `delete_spawned`), instead of the vendored
+  header's fork minor. Init keeps its field-offset `KEROSENE_API_HAS` checks
+  only and never size-checks `sizeof(KeroseneApiV1)`, so stock Kerosene
+  0.14.2-alpha (ABI 1.3, 98-field table) and the fork (ABI 1.6) both load, as
+  do stock 0.13.1 (ABI 1.2) and the older fork.
+- Docs: compatibility line now Kerosene 0.14.2-alpha+; README/README.txt
+  coexistence notes record that upstream 0.14.0-alpha merged the PR #90
+  bodyguard work into stock's built-in Bodyguards; Bodyguards+ remains a
+  separate squad manager (use one at a time). Game build lock is unchanged
+  (1794606036 / 1.0.2.1).
+
 ## [0.1.7] - 2026-12-19
 
 ### Fixed

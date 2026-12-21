@@ -30,6 +30,12 @@ namespace {
 using std::string;
 using std::vector;
 
+// Lowest addon ABI minor this addon actually needs from its host: stock ABI 1.2, whose spawning calls
+// (spawn_ped, delete_spawned) are the newest stock fields it calls. Everything the World-API fork appends
+// after the stock 1.3 table (ped_give_weapon, ped_info) is optional and behind KEROSENE_API_HAS. Never report
+// the vendored header's fork minor (6) here: Kerosene refuses an addon that asks for more than the host has.
+constexpr uint32_t kRequiredAbiMinor = 2u;
+
 const KeroseneApiV1* g_api = nullptr;
 void* g_ctx = nullptr;
 string g_dir;  // addon data folder, ends with a backslash
@@ -832,6 +838,9 @@ bool g_itemsRefused = false;  // a BAD_HANDLE told us this Kerosene will not giv
 // On KEROSENE_BAD_HANDLE it latches g_itemsRefused and logs once, so every later guard takes the collection
 // path without a call; on stock Kerosene (no ped_give_weapon field) it returns false without trying.
 bool giveItemViaKerosene(const Entity& p, uint32_t hash, int32_t ammo, bool equip) {
+    // KEROSENE_HANDLE_NONE marks the fork World-API header; stock Kerosene 0.14.2-alpha's header has no
+    // ped_give_weapon or KeroHandle, so a build against the stock header compiles this to the collection-only path.
+#ifdef KEROSENE_HANDLE_NONE
     if (g_itemsRefused || !g_api || !KEROSENE_API_HAS(g_api, ped_give_weapon) || !hash || !p.valid()) return false;
     const KeroHandle h{p.a, p.b};
     const int32_t rc = g_api->ped_give_weapon(g_ctx, h, hash, ammo > 0 ? ammo : 1, equip ? 1 : 0);
@@ -843,6 +852,15 @@ bool giveItemViaKerosene(const Entity& p, uint32_t hash, int32_t ammo, bool equi
         klog(1, "items: give %08X rc=%d", unsigned(hash), int(rc));
     }
     return false;
+#else
+    (void)p; (void)hash; (void)ammo; (void)equip;
+    static bool logged = false;  // once: say the build's header has no ped_give_weapon, so "no items" is visible
+    if (!logged) {
+        logged = true;
+        klog(1, "items: this Kerosene header has no ped_give_weapon (World API); item gives are collection-only");
+    }
+    return false;
+#endif
 }
 
 int weaponSet() {
@@ -892,6 +910,7 @@ void armNow(Entity p) {
 // ped_give_weapon. Returns how many gives landed. Each give waits, so this runs inside spawnJob's per-guard
 // step; g_api is re-checked before every call (a WAIT inside a give can land after shutdown cleared it).
 int armItemsViaKerosene(const Entity& p) {
+#ifdef KEROSENE_HANDLE_NONE
     if (g_itemsRefused || !g_api || !KEROSENE_API_HAS(g_api, ped_give_weapon) || !alive(p)) return 0;
     const int set = weaponSet();
     int given = 0;
@@ -925,6 +944,10 @@ int armItemsViaKerosene(const Entity& p) {
         if (g_itemsRefused) break;
     }
     return given;
+#else
+    (void)p;
+    return 0;
+#endif
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1376,6 +1399,7 @@ bool inCombatWithSquad(const Entity& p) {
 // is from-anywhere, so the tick may use it. Cost stays bounded: the category is cached per ped handle
 // for at least 2 s and collectCands scans at most the existing 24 nearby peds. Without ped_info (stock
 // Kerosene) this falls back to the hate check and logs once.
+#ifdef KEROSENE_HANDLE_NONE
 struct GangCacheEntry {
     Entity ped;
     uint32_t category = KEROSENE_CATEGORY_OTHER;
@@ -1384,9 +1408,11 @@ struct GangCacheEntry {
 GangCacheEntry g_gangCache[64];
 int g_gangCacheNext = 0;
 bool g_gangLabelMissLogged = false;
+#endif
 
 bool relationHatesPlayer(const Entity& p);  // defined just below; gangByLabel falls back to it
 
+#ifdef KEROSENE_HANDLE_NONE
 bool gangByLabel(const Entity& p, double now) {
     if (!g_api || !KEROSENE_API_HAS(g_api, ped_info)) {
         if (!g_gangLabelMissLogged) {
@@ -1414,6 +1440,13 @@ bool gangByLabel(const Entity& p, double now) {
     slot.at = now;
     return info.category == KEROSENE_CATEGORY_GANG;
 }
+#else
+// Stock addon header: no ped_info / KeroPedInfoV1, so gang labels always fall back to the hate check.
+bool gangByLabel(const Entity& p, double now) {
+    (void)now;
+    return relationHatesPlayer(p);
+}
+#endif
 
 bool relationHatesPlayer(const Entity& p) {
     const Entity me = playerPed();
@@ -3117,7 +3150,7 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
     if (!out) return KEROSENE_BAD_ARG;
     out->size = sizeof(KeroseneAddonInfoV1);
     out->abi_major = KEROSENE_ADDON_ABI_MAJOR;
-    out->abi_minor = KEROSENE_ADDON_ABI_MINOR;
+    out->abi_minor = kRequiredAbiMinor;
     out->flags = 0;
     snprintf(out->id, sizeof out->id, "io.github.atatotata.bodyguardsplus");
     snprintf(out->name, sizeof out->name, "Bodyguards+");
@@ -3128,9 +3161,11 @@ extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_info(KeroseneAdd
 extern "C" KEROSENE_EXPORT int32_t KEROSENE_CALL kerosene_addon_init(const KeroseneApiV1* api) {
     if (!api) return KEROSENE_BAD_ARG;
     // Require only the stock ABI 1.2 prefix this addon calls unconditionally (register_tick, post_job,
-    // the menu builders, notify, log, get_data_dir): the vendored header is the World-API fork's ABI 1.3
-    // superset, and a full-size check would refuse stock Kerosene 0.13.1 (minor 2, the shorter table, but
-    // a byte-identical prefix). Every fork field is behind KEROSENE_API_HAS at its use site.
+    // the menu builders, notify, log, get_data_dir, spawn_ped, delete_spawned): the vendored header is the
+    // World-API fork's ABI 1.6 superset of stock Kerosene 0.14.2-alpha (ABI 1.3), and a full-size check
+    // would refuse stock hosts whose table ends at stock 1.3 (or at 1.2 on 0.13.1). The stock prefix is
+    // byte-identical in the fork header, so these offsets hold on both hosts. Every fork-only field is
+    // behind KEROSENE_API_HAS at its use site. The addon does not read the fork's minor from the header.
     if (api->abi_major != KEROSENE_ADDON_ABI_MAJOR || !KEROSENE_API_HAS(api, register_tick) ||
         !KEROSENE_API_HAS(api, post_job) || !KEROSENE_API_HAS(api, menu_create) ||
         !KEROSENE_API_HAS(api, add_action) || !KEROSENE_API_HAS(api, add_toggle) ||

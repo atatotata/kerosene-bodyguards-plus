@@ -1,6 +1,6 @@
-; ViceHook exports, from sdk/inc/main.h of the ViceHook Kerosene ships (ACDevkit/vicehook, branch larp-support:
-; upstream 0x000NULL/vicehook 0.13.0 plus createTextureFromPixels / setTexturePixels), for building Kerosene
-; without a ViceHook build of your own. build.bat (lib.exe) and the Makefile (llvm-lib) turn this into ViceHook.lib.
+; ViceHook exports, from sdk/inc/main.h of ViceHook 0.28.1 (the official release, https://github.com/0x000NULL/vicehook),
+; for building Kerosene without a ViceHook build of your own. build.bat (lib.exe) and the Makefile (llvm-lib) turn
+; this into ViceHook.lib. Written by update_vicehook.cmd.
 LIBRARY ViceHook.dll
 EXPORTS
     scriptRegister
@@ -35,6 +35,49 @@ EXPORTS
     drawImageAdd
     preloadTextures
     releaseTexture
+    createFont
+    getTextWidthFont
+    getImageInfo
+    drawImageFrame
+    drawImagePart
+    gameAtlas
+    gameAtlasError
+    gameAtlasFont
+    gameAtlasGlyph
+    gameAtlasIcon
+    gameAtlasIconName
+    gameAtlasAt
+    gameAtlasAtError
+    gameAtlasAtGlyph
+    gameAtlasAtIcon
+    gameAtlasSdf
+    gameAtlasSdfError
+    gameAtlasSdfGlyph
+    drawImagePartSdf
+    textStyleCreate
+    drawTextStyled
+    drawGameText
+    layerBegin
+    layerEnd
+    layerDraw
+    layerFree
+    drawBlur
+    drawGradient
+    clipBegin
+    clipEnd
+    catalogGet
+    catalogGetError
+    vehicleModFits
+    vehiclePartValue
+    thumbGet
+    thumbGetError
+    vehicleHandlingSet
+    vehicleHandlingGet
+    vehicleHandlingReset
+    pedBoneRotationSet
+    pedBoneRotationClear
+    pedBoneTransformSet
+    pedBoneTransformClear
     spawnObject
     spawnVehicle
     spawnPed
@@ -43,10 +86,89 @@ EXPORTS
     mapMarkerMove
     mapMarkerRemove
     mapMarkerName
+    mapMarkerSprite
+    mapMarkerColour
+    mapMarkerScale
+    mapMarkerInfo
+    pictureDictionaryLoad
+    mapSpriteAdd
+    mapSpriteSwap
+    mapSpriteRestore
+    uiPictureSwap
+    uiPictureRestore
     giveWeapon
+    giveItem
+    itemCount
+    itemAwardGrant
+    shopItemAdd
+    shopItemRemove
+    shopItems
+    streamFiles
+    worldGetAll
+    poolCapacity
+    scriptSpawnCount
+    scriptSpawnCounts
+    radioStationAdd
+    radioStationRemove
+    radioStationIcon
+    radioStationTune
+    radioStationNow
+    vehiclePlateGet
+    vehiclePlateSet
+    updatesState
+    updatesAnswer
+    updatesCheck
+    updatesStatus
+    updatesList
+    spawnPedOutfit
+    hudObjective
+    hudObjectiveClear
+    hudObjectiveGet
+    hudHint
+    hudHintClear
+    hudMessageStatus
+    hudSubtitle
+    hudSubtitleClear
+    hudSubtitleCount
+    hudNotice
+    hudNoticeClear
+    hudPrompt
+    hudPromptFor
+    hudPromptPressed
+    hudPromptShown
+    hudPromptDelete
+    textLabelSet
+    textLabelClear
+    textLabelGet
+    pauseRowAdd
+    pauseRowRemove
+    pauseRowInfo
+    textureSwapAdd
+    textureSwapRemove
+    textureReplace
+    textureSwapReads
+    gameImageSet
+    outfitSave
+    outfitApply
+    outfitRelease
+    pedsDressed
+    pedWorn
+    pedWornRemove
+    pedWornRemoveCategories
+    pedBody
+    pedBodySet
+    timecycleSet
+    timecycleClear
+    timecycleVarGet
+    timecycleVarSet
+    timecycleVarClear
+    moneyGet
+    moneyAdd
     getVehicleParts
     addVehiclePart
     removeVehiclePart
+    paintNearest
+    vehiclePaintNearest
     addStoryCash
     flowRun
     getFlowState
@@ -69,9 +191,32 @@ EXPORTS
     dropHeldSaves
     autosaveRunning
     nativeWatch
+    scriptList
+    scriptStatics
+    scriptFunctionCall
+    scriptNativeAs
     phoneAppAdd
     phoneAppRemove
     phoneAppShown
+    phoneHomeApps
+    phoneHomeStatus
+    phoneHomeGeneration
+    phoneFocusedApp
+    phoneScreenShow
+    phoneScreenOpen
+    audioPlay
+    audioPlayAt
+    audioError
+    audioStop
+    audioVolume
+    audioPlaying
+    audioState
+    audioMove
+    presentRegister
+    presentUnregister
+    presentSeen
+    captureScreen
+    captureScreenState
     getGameVersion
     getGameBuildName
     gameStoryKnown
@@ -85,6 +230,21 @@ EXPORTS
     hookRemove
     patternFind
     getGameImage
+    gameFn
+    gameFieldInfo
+    gameFieldGet
+    gameFieldSet
+    inputClaim
+    inputRelease
+    inputConflicts
+    inputClaimsText
+    inputOwnerPush
+    inputOwnerPop
+    inputOwnerIsTop
+    inputOwnerTop
+    entityOwnerSet
+    entityOwnerGet
+    entitiesOwnedBy
     getNativeCount
     getLayerName
     getLogPath
@@ -93,8 +253,10 @@ EXPORTS
     unloadHandlerRegister
     getPluginCount
     getPluginTime
+    getPluginNeeds
     getPluginInfo
     getHookBuild
+    supportBundle
     getHookKey
     setHookKey
     requestPluginReload
